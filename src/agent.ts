@@ -56,6 +56,9 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     imageRetryCount: 0,
   };
 
+  /** Cola de turnos de esta conversación (ver processBuffer). Nunca rechaza. */
+  private turnChain: Promise<void> = Promise.resolve();
+
   /**
    * Called by the Worker fetch handler when a webhook arrives for this user.
    * Buffers the message, schedules/resets an alarm.
@@ -223,7 +226,12 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     // https://github.com/cloudflare/agents/issues/600
     // Drain first (above) so a second fire sees an empty buffer; run the turn
     // via waitUntil so the lock is released immediately.
-    const work = this.runBufferedTurn(combined);
+    //
+    // Fuera del candado ya nada serializa los turnos: si el cliente escribe
+    // mientras se genera la respuesta anterior, el segundo turno espera su
+    // vez. Sin la cadena, los dos corren a la vez y las respuestas se cruzan.
+    const work = this.turnChain.then(() => this.runBufferedTurn(combined));
+    this.turnChain = work;
     if (typeof this.ctx.waitUntil === "function") {
       this.ctx.waitUntil(work);
       return;
