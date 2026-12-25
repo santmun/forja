@@ -31,3 +31,16 @@ O a mano:
 CREATE INDEX IF NOT EXISTS idx_leads_conv ON leads(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_tickets_conv ON tickets(conversation_id);
 ```
+
+## 2026-12-25 — recibos de WhatsApp y mensajes repetidos
+
+Dos tablas nuevas: `message_deliveries` (si el mensaje llegó, se leyó o falló) y
+`processed_messages` (para no contestar dos veces cuando el canal reenvía el
+mismo mensaje). Reaplicar el esquema las crea y no toca tus datos:
+
+```bash
+pnpm db:apply:remote
+```
+
+Mientras no la corras, el bot contesta igual; solo no verás los recibos de
+WhatsApp en el panel (`processed_messages` se crea sola).

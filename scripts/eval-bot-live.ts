@@ -32,6 +32,7 @@ import process from "node:process";
 import { execFileSync } from "node:child_process";
 import { generateText, type LanguageModel } from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
+import { WRANGLER_JS } from "./deploy-check";
 import { evalScenarios } from "./eval-scenarios";
 
 // Sonnet 4.x — modelo juez. Sonnet evalúa las respuestas que produjo Haiku.
@@ -208,10 +209,9 @@ function readReplyFromD1(chatId: number): string {
     `WHERE c.channel = 'telegram' AND c.channel_user_id = '${chatId}' AND m.role = 'assistant' ` +
     `AND TRIM(m.content) <> '' ORDER BY m.created_at`;
   return replyFromD1Json(
-    execFileSync("npx", ["wrangler", "d1", "execute", "horizontes_bot_db", "--remote", "--json", `--command=${sql}`], {
+    execFileSync(process.execPath, [WRANGLER_JS, "d1", "execute", "horizontes_bot_db", "--remote", "--json", `--command=${sql}`], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "inherit"],
-      shell: false,
     }),
   );
 }

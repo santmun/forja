@@ -25,6 +25,13 @@ export interface DeployCheckResult {
 }
 
 /**
+ * Wrangler se corre con el mismo Node, sin pasar por npx: en Windows npx es un
+ * .cmd que Node no ejecuta sin shell, y una shell rompe los argumentos con
+ * espacios. Así funciona igual en los tres sistemas (tickets C6A385, issue 37).
+ */
+export const WRANGLER_JS = "node_modules/wrangler/bin/wrangler.js";
+
+/**
  * Qué hacer cuando un secret requerido no aparece.
  *
  * La regla es una: **no bloquees por lo que no pudiste verificar.** Si no
@@ -165,11 +172,9 @@ if (isMain) {
   let secretsLeidos = false;
   try {
     const { execFileSync } = await import("node:child_process");
-    // En Windows npx es un .cmd, y Node solo lo ejecuta a través de una shell.
-    const raw = execFileSync("npx", ["wrangler", "secret", "list"], {
+    const raw = execFileSync((process as any).execPath, [WRANGLER_JS, "secret", "list"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-      shell: (process as any).platform === "win32",
     });
     for (const s of JSON.parse(raw.slice(raw.indexOf("["))) as { name: string }[]) {
       if (!cfg[s.name]) cfg[s.name] = "(remote)";
