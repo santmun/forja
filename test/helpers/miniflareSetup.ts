@@ -1,4 +1,4 @@
-import { Miniflare } from "miniflare";
+import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -46,7 +46,7 @@ export async function apagarDesde(desde: number): Promise<void> {
 }
 
 export async function createTestMiniflare() {
-  const mf = new Miniflare({
+  const mf = new Miniflare(convertV4MiniflareOptions({
     modules: [{ type: "ESModule", path: "index.js", contents: INLINE_WORKER }],
     d1Databases: ["DB"],
     durableObjects: { AGENT: "SupportAgent" },
@@ -59,7 +59,7 @@ export async function createTestMiniflare() {
       BOT_TIER: "pro",
       BUFFER_SECONDS: "1", // fast for tests
     },
-  });
+  }));
   vivas.push(mf);
   // Apply schema
   const db = await mf.getD1Database("DB");
