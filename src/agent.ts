@@ -17,6 +17,8 @@ import { CustomerFactsRepo } from "./db/facts";
 import { createModel } from "./llm/provider";
 import { formatLlmError } from "./llm/errorDetail";
 import { runLlmTurn } from "./llm/runTurn";
+import { llmFailureReply } from "./failureReply";
+import { isSilentTurn, writeClosingText, type ClosingToolResult } from "./llm/closingText";
 import { costOfUsage } from "./pricing";
 import type { ChannelId } from "./channels/shared";
 import { maskTelegramToken, unmaskTelegramToken } from "./telegramFiles";
@@ -251,6 +253,29 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     }
   }
 
+  /**
+   * Aviso INMEDIATO al dueño: un cliente real se quedó sin respuesta. El
+   * watchdog solo alerta con 3+ fallos en 30 min; con 1 o 2 nadie se enteraba.
+   */
+  private async notifyUnanswered(convId: string, lastUserText: string): Promise<void> {
+    try {
+      const { notifyOwner } = await import("./tools/handoffHuman");
+      const lastUser = lastUserText
+        .replace(/\[IMAGE_URL: [^\]]+\]/g, "[foto]")
+        .replace(/\s+/g, " ")
+        .trim();
+      await notifyOwner(this.env, {
+        reason: "el bot no pudo responder",
+        summary:
+          `Cliente ${this.state.channelUserId} (${this.state.channel}) se quedó esperando. ` +
+          `Escribió: "${lastUser.slice(0, 200)}". Contéstale tú desde el panel.`,
+        ticketId: `fallo-${convId}`,
+      });
+    } catch (e) {
+      console.error("[SupportAgent] aviso de fallo al dueño falló:", e);
+    }
+  }
+
   private async runBufferedTurnInner(combined: string): Promise<void> {
     const db = new Db(this.env.DB);
     const msgs = new MessagesRepo(db);
@@ -383,7 +408,9 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     let cachedTokens = 0;
     let toolCallCount = 0;
     let toolCallsMade: { toolName: string; input: unknown }[] = [];
+    let toolResults: ClosingToolResult[] = [];
     let usedModelId = modelId;
+    let usedModel: any = model;
 
     // Corre el loop del LLM con un modelo dado; deja los resultados en las vars.
     const attempt = async (m: any) => {
@@ -395,7 +422,14 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         stopWhen: ({ steps }) => steps.length >= 6,
         ...(cfg.temperature !== undefined ? { temperature: cfg.temperature } : {}),
       });
+      // Un error del proveedor A MITAD del stream no llega como excepción: el
+      // stream solo termina, sin texto y sin tools. Tratarlo como fallo activa
+      // el failover de abajo; sin esto el cliente recibía un mensaje en blanco.
+      if (!turn.text.trim() && turn.toolCallCount === 0) {
+        throw new Error("el modelo terminó sin texto ni tools (posible error del proveedor)");
+      }
       assistantText = turn.text;
+      usedModel = m;
       inputTokens = turn.inputTokens;
       outputTokens = turn.outputTokens;
       cachedTokens = turn.cachedTokens;
@@ -403,6 +437,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       // Persist what the agent DID (not just what it said): tool name + input,
       // feeding the dashboard's thread chips, stats and the Mi Agente counters.
       toolCallsMade = turn.toolCallsMade;
+      toolResults = turn.toolResults;
     };
 
     try {
@@ -449,8 +484,60 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         }
       }
 
+      // Turno con FOTO: si ningún modelo pudo con el mensaje multimodal (la
+      // imagen no se pudo descargar, el modelo no tiene visión, el proveedor la
+      // rechazó), el turno sigue con PURO TEXTO. El cliente casi siempre
+      // escribió algo junto a la foto ("quiero info de esta propiedad"): con
+      // eso el bot puede conversar y preguntar qué muestra la foto, en vez de
+      // tumbar el turno completo por la imagen.
       if (!ok) {
-        assistantText = "Algo falló de mi lado, intenta de nuevo en un momento.";
+        const last: any = aiMessages[aiMessages.length - 1];
+        if (Array.isArray(last?.content)) {
+          const textPart = last.content.find((p: any) => p?.type === "text");
+          aiMessages[aiMessages.length - 1] = {
+            role: "user",
+            content:
+              `${textPart?.text ?? ""}\n[El cliente mandó una FOTO que no pudiste abrir. Sigue la conversación con naturalidad: ` +
+              `pídele que te cuente qué se ve en ella y ofrécele ayuda concreta. No menciones fallas técnicas.]`.trim(),
+          };
+          try {
+            await attempt(model);
+            ok = true;
+            console.warn("[SupportAgent] turno con foto rescatado en modo solo-texto");
+          } catch (eTxt: any) {
+            console.error("[SupportAgent] reintento solo-texto falló:", formatLlmError(eTxt));
+          }
+        }
+      }
+
+      if (!ok) {
+        assistantText = llmFailureReply(this.env.BOT_LANGUAGE);
+        await this.notifyUnanswered(convId, combined);
+      }
+    }
+
+    // Usó tools pero no le escribió nada al cliente: se pide la frase de cierre.
+    // Si la tool era justo para callarse (pauseBot, snoozeUser), se respeta.
+    const toolNamesUsed = toolCallsMade.map((t) => t.toolName);
+    if (!assistantText.trim() && toolNamesUsed.length > 0 && !isSilentTurn(toolNamesUsed)) {
+      try {
+        const closing = await writeClosingText({
+          model: usedModel,
+          system,
+          messages: aiMessages,
+          toolNames: toolNamesUsed,
+          toolResults,
+        });
+        assistantText = closing.text;
+        inputTokens += closing.usage?.inputTokens ?? 0;
+        outputTokens += closing.usage?.outputTokens ?? 0;
+        cachedTokens += closing.usage?.cachedInputTokens ?? 0;
+      } catch (e) {
+        console.error("[SupportAgent] frase de cierre falló:", formatLlmError(e));
+      }
+      if (!assistantText.trim()) {
+        assistantText = llmFailureReply(this.env.BOT_LANGUAGE);
+        await this.notifyUnanswered(convId, combined);
       }
     }
 

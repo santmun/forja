@@ -17,6 +17,7 @@ export interface LlmTurnResult {
   cachedTokens: number;
   toolCallCount: number;
   toolCallsMade: { toolName: string; input: unknown }[];
+  toolResults: { tool: string; output: string }[];
 }
 
 function callArgs(args: LlmTurnArgs) {
@@ -46,6 +47,12 @@ function fromSteps(steps: any[] | undefined) {
       (s.toolCalls ?? []).map((tc: any) => ({
         toolName: tc.toolName as string,
         input: tc.input,
+      })),
+    ),
+    toolResults: list.flatMap((s) =>
+      (s.toolResults ?? []).map((tr: any) => ({
+        tool: String(tr.toolName),
+        output: typeof tr.output === "string" ? tr.output : JSON.stringify(tr.output ?? ""),
       })),
     ),
   };
