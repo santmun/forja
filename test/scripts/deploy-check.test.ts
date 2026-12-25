@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { validateDeployConfig, unfilledPlaceholders, wranglerPlaceholderErrors } from "../../scripts/deploy-check";
+import { faltaSecret, validateDeployConfig, unfilledPlaceholders, wranglerPlaceholderErrors } from "../../scripts/deploy-check";
 
 describe("validateDeployConfig", () => {
   const full = {
@@ -77,5 +77,12 @@ describe("unfilledPlaceholders", () => {
   it("does not treat a # inside a quoted value as a comment", () => {
     const toml = `note = "mira {{BOT_NAME}} # esto sigue siendo el valor"\n`;
     expect(unfilledPlaceholders(toml)).toEqual(["{{BOT_NAME}}"]);
+  });
+});
+
+describe("faltaSecret", () => {
+  it("solo bloquea cuando de verdad pudo leer los secrets", () => {
+    expect(faltaSecret("DASHBOARD_PASSWORD", true).nivel).toBe("error");
+    expect(faltaSecret("DASHBOARD_PASSWORD", false).nivel).toBe("aviso");
   });
 });

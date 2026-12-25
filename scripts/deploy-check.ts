@@ -24,6 +24,32 @@ export interface DeployCheckResult {
   errors: string[];
 }
 
+/**
+ * Qué hacer cuando un secret requerido no aparece.
+ *
+ * La regla es una: **no bloquees por lo que no pudiste verificar.** Si no
+ * logramos leer los secrets de Cloudflare (sin red, sin login, wrangler que no
+ * arranca), no sabemos si el secret existe — y "no sé" nunca puede costarle al
+ * miembro su deploy.
+ */
+export function faltaSecret(
+  nombre: string,
+  secretsLeidos: boolean,
+): { nivel: "error" | "aviso"; mensaje: string } {
+  if (secretsLeidos) {
+    return {
+      nivel: "error",
+      mensaje: `Falta el secret ${nombre} (créalo: pnpm exec wrangler secret put ${nombre}).`,
+    };
+  }
+  return {
+    nivel: "aviso",
+    mensaje:
+      `No pude leer tus secrets de Cloudflare (¿sin conexión o sin \`wrangler login\`?), así que no sé si ya tienes ${nombre}. ` +
+      `Si el panel te pide contraseña y no la tienes, créala con: pnpm exec wrangler secret put ${nombre}`,
+  };
+}
+
 /** Pure validator — easy to unit test, no process/network access. */
 export function validateDeployConfig(cfg: DeployConfig): DeployCheckResult {
   const errors: string[] = [];
@@ -135,24 +161,46 @@ if (isMain) {
     placeholderErrors = wranglerPlaceholderErrors(toml);
   } catch { /* sin wrangler.toml: lo reportará el error de BOT_TIER */ }
 
+  // No poder leer los secrets no es lo mismo que saber que faltan.
+  let secretsLeidos = false;
   try {
     const { execFileSync } = await import("node:child_process");
-    const raw = execFileSync("npx", ["wrangler", "secret", "list"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    // En Windows npx es un .cmd, y Node solo lo ejecuta a través de una shell.
+    const raw = execFileSync("npx", ["wrangler", "secret", "list"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      shell: (process as any).platform === "win32",
+    });
     for (const s of JSON.parse(raw.slice(raw.indexOf("["))) as { name: string }[]) {
       if (!cfg[s.name]) cfg[s.name] = "(remote)";
     }
-  } catch { /* sin red o sin login: seguimos solo con lo local */ }
+    secretsLeidos = true;
+  } catch { /* sin red, sin login o sin wrangler */ }
 
   const errors: string[] = [...placeholderErrors];
   const warnings: string[] = [];
   if (!cfg.BOT_NAME) errors.push("Falta BOT_NAME en wrangler.toml.");
   if (!cfg.BOT_TIER) errors.push("Falta BOT_TIER ('free' | 'pro') en wrangler.toml.");
-  if (!cfg.DASHBOARD_PASSWORD) errors.push("Falta el secret DASHBOARD_PASSWORD (créalo: pnpm exec wrangler secret put DASHBOARD_PASSWORD).");
-  if (!cfg.ANTHROPIC_API_KEY && !cfg.OPENAI_API_KEY && !cfg.XAI_API_KEY) {
+  if (!cfg.DASHBOARD_PASSWORD) {
+    const v = faltaSecret("DASHBOARD_PASSWORD", secretsLeidos);
+    (v.nivel === "error" ? errors : warnings).push(v.mensaje);
+  }
+  if (secretsLeidos && !cfg.ANTHROPIC_API_KEY && !cfg.OPENAI_API_KEY && !cfg.XAI_API_KEY) {
     warnings.push("Aún no hay llave de IA como secret — el bot desplegará pero no contestará. Ponla con `wrangler secret put ANTHROPIC_API_KEY` (o desde el panel: Configuración → Modelo de IA).");
   }
-  if (!cfg.TELEGRAM_BOT_TOKEN && !cfg.MANYCHAT_API_KEY && !cfg.TWILIO_ACCOUNT_SID && !cfg.META_PAGE_ACCESS_TOKEN) {
+  if (
+    secretsLeidos &&
+    !cfg.TELEGRAM_BOT_TOKEN && !cfg.MANYCHAT_API_KEY && !cfg.TWILIO_ACCOUNT_SID &&
+    !cfg.META_PAGE_ACCESS_TOKEN && !cfg.INSTAGRAM_ACCESS_TOKEN && !cfg.WHATSAPP_ACCESS_TOKEN
+  ) {
     warnings.push("Aún no hay canales conectados — normal antes de la FASE 3 (se conectan con el panel abierto en /admin/conexiones).");
+  }
+
+  if (cfg.TELEGRAM_BOT_TOKEN && secretsLeidos && !cfg.TELEGRAM_WEBHOOK_SECRET) {
+    warnings.push(
+      "Tu webhook de Telegram no tiene secreto: cualquiera que conozca la URL puede escribirle a tu bot. " +
+        "Créalo con `wrangler secret put TELEGRAM_WEBHOOK_SECRET` y vuelve a registrar el webhook con `&secret_token=<ese valor>` (Paso 3 de la guía de Telegram).",
+    );
   }
 
   if (warnings.length) console.warn("⚠️  Avisos:\n - " + warnings.join("\n - "));

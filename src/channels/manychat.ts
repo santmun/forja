@@ -20,6 +20,8 @@ interface ManychatPayload {
   first_name?: string;
   last_name?: string;
   last_input_text?: string;
+  // nombre que traía la guía hasta la 1.1.40: hay flujos armados así
+  text?: string;
   attachments?: { type: string; payload: { url: string } }[] | string;
   custom_fields?: Record<string, string>;
 }
@@ -92,10 +94,8 @@ export const manychatAdapter: ChannelAdapter = {
     const atts = normalizeAttachments(body.attachments);
     let audioUrl = atts.find((a) => a.type === "audio")?.url;
     let imageUrl = atts.find((a) => a.type === "image")?.url;
-    let text =
-      body.last_input_text && body.last_input_text !== "[audio]"
-        ? body.last_input_text
-        : undefined;
+    const written = body.last_input_text || body.text;
+    let text = written && written !== "[audio]" ? written : undefined;
     // El contrato real de IG vía ManyChat: cuando el usuario manda foto o nota
     // de voz, el "texto" del mensaje ES el link del CDN de Meta. Se detecta y
     // se rutea a visión/transcripción en vez de dárselo al modelo como texto.

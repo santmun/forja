@@ -8,8 +8,12 @@
  *
  * Uso:
  *   ANTHROPIC_API_KEY=... BOT_URL=https://mi-bot.workers.dev \
- *   TELEGRAM_BOT_TOKEN=... [EVAL_THRESHOLD=0.85] [EVAL_WAIT_MS=20000] \
+ *   [TELEGRAM_WEBHOOK_SECRET=...] [EVAL_THRESHOLD=0.85] [EVAL_WAIT_MS=60000] \
  *   pnpm eval
+ *
+ * La respuesta se lee de la base del bot (D1, con wrangler), donde queda todo lo
+ * que contesta. La API de Telegram no sirve para esto: getUpdates solo trae lo
+ * que ENTRA, y con webhook activo responde 409.
  *
  * Fuente de escenarios: test/fixtures/eval-scenarios.json (vía
  * scripts/eval-scenarios.ts) — la única fuente de verdad, compartida con los
@@ -25,6 +29,7 @@
  */
 
 import process from "node:process";
+import { execFileSync } from "node:child_process";
 import { generateText, type LanguageModel } from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { evalScenarios } from "./eval-scenarios";
@@ -32,7 +37,8 @@ import { evalScenarios } from "./eval-scenarios";
 // Sonnet 4.x — modelo juez. Sonnet evalúa las respuestas que produjo Haiku.
 export const JUDGE_MODEL = "claude-sonnet-4-5-20250929";
 export const DEFAULT_THRESHOLD = 0.85;
-export const DEFAULT_WAIT_MS = 20_000;
+export const DEFAULT_WAIT_MS = 60_000;
+const POLL_MS = 5_000;
 
 export interface EvalFixture {
   id: string;
@@ -161,10 +167,10 @@ export function summarize(summary: EvalSummary): string {
 async function sendToBot(
   botUrl: string,
   text: string,
-  chatId = 99_999,
+  chatId: number,
 ): Promise<void> {
   const fakeUpdate = {
-    update_id: Math.floor(Math.random() * 1_000_000),
+    update_id: Math.floor(Math.random() * 2_000_000_000),
     message: {
       message_id: 1,
       from: { id: chatId, first_name: "EvalUser", is_bot: false },
@@ -175,7 +181,12 @@ async function sendToBot(
   };
   const res = await fetch(`${botUrl}/webhooks/telegram`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(process.env.TELEGRAM_WEBHOOK_SECRET
+        ? { "X-Telegram-Bot-Api-Secret-Token": process.env.TELEGRAM_WEBHOOK_SECRET }
+        : {}),
+    },
     body: JSON.stringify(fakeUpdate),
   });
   if (!res.ok) {
@@ -183,31 +194,37 @@ async function sendToBot(
   }
 }
 
-/**
- * Recupera la respuesta del bot desde la API de Telegram (getUpdates).
- * El bot responde vía sendMessage; aquí leemos esos mensajes salientes.
- * Devuelve el último texto enviado a `chatId`, o "" si no hay.
- */
-async function fetchBotReply(
-  tgToken: string,
-  chatId = 99_999,
-): Promise<string> {
-  const res = await fetch(
-    `https://api.telegram.org/bot${tgToken}/getUpdates?limit=20`,
+/** Saca el texto de la salida `--json` de `wrangler d1 execute`. */
+export function replyFromD1Json(raw: string): string {
+  const start = raw.indexOf("[");
+  if (start < 0) return "";
+  const parsed = JSON.parse(raw.slice(start)) as { results?: { content?: string }[] }[];
+  return (parsed[0]?.results ?? []).map((r) => r.content ?? "").join("\n").trim();
+}
+
+function readReplyFromD1(chatId: number): string {
+  const sql =
+    `SELECT m.content FROM messages m JOIN conversations c ON c.id = m.conversation_id ` +
+    `WHERE c.channel = 'telegram' AND c.channel_user_id = '${chatId}' AND m.role = 'assistant' ` +
+    `AND TRIM(m.content) <> '' ORDER BY m.created_at`;
+  return replyFromD1Json(
+    execFileSync("npx", ["wrangler", "d1", "execute", "horizontes_bot_db", "--remote", "--json", `--command=${sql}`], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+      shell: false,
+    }),
   );
-  if (!res.ok) return "";
-  const data = (await res.json()) as {
-    ok: boolean;
-    result?: Array<{
-      message?: { chat?: { id?: number }; text?: string };
-    }>;
-  };
-  if (!data.ok || !Array.isArray(data.result)) return "";
-  const replies = data.result
-    .map((u) => u.message)
-    .filter((m) => m?.chat?.id === chatId && typeof m?.text === "string")
-    .map((m) => m!.text as string);
-  return replies.at(-1) ?? "";
+}
+
+/** Espera a que el bot conteste. Sin respuesta lanza: calificar un texto vacío daba resultados falsos. */
+async function waitForReply(chatId: number, timeoutMs: number): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, POLL_MS));
+    const reply = readReplyFromD1(chatId);
+    if (reply) return reply;
+  }
+  throw new Error(`el bot no contestó en ${Math.round(timeoutMs / 1000)} s`);
 }
 
 /** Pide al juez Sonnet un veredicto sobre la respuesta del bot. */
@@ -236,7 +253,6 @@ async function loadFixtures(): Promise<EvalFixture[]> {
 async function main(): Promise<void> {
   const ANTHROPIC_KEY = process.env.ANTHROPIC_API_KEY;
   const BOT_URL = process.env.BOT_URL;
-  const TG_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
   const threshold = process.env.EVAL_THRESHOLD
     ? Number(process.env.EVAL_THRESHOLD)
     : DEFAULT_THRESHOLD;
@@ -244,9 +260,9 @@ async function main(): Promise<void> {
     ? Number(process.env.EVAL_WAIT_MS)
     : DEFAULT_WAIT_MS;
 
-  if (!ANTHROPIC_KEY || !BOT_URL || !TG_TOKEN) {
+  if (!ANTHROPIC_KEY || !BOT_URL) {
     console.error(
-      "Faltan env vars. Necesitas: ANTHROPIC_API_KEY, BOT_URL, TELEGRAM_BOT_TOKEN.",
+      "Faltan env vars. Necesitas: ANTHROPIC_API_KEY y BOT_URL.",
     );
     process.exit(1);
   }
@@ -256,12 +272,14 @@ async function main(): Promise<void> {
   const model = anthropic(JUDGE_MODEL);
 
   const results: EvalResult[] = [];
-  for (const fix of fixtures) {
+  // Un chat por escenario: si comparten chat, el historial de uno contamina al siguiente.
+  const chatBase = 9_000_000_000 + Math.floor(Math.random() * 100_000_000) * 10;
+  for (const [i, fix] of fixtures.entries()) {
+    const chatId = chatBase + i;
     console.log(`Corriendo ${fix.id}...`);
     try {
-      await sendToBot(BOT_URL, fix.userMessage);
-      await new Promise((r) => setTimeout(r, waitMs));
-      const botReply = await fetchBotReply(TG_TOKEN);
+      await sendToBot(BOT_URL, fix.userMessage, chatId);
+      const botReply = await waitForReply(chatId, waitMs);
       const verdict = await judgeOne(model, fix, botReply);
       results.push({ id: fix.id, ...verdict });
       console.log(`  ${verdict.passed ? "✓" : "✗"} ${verdict.reason}`);
