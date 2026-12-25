@@ -18,6 +18,12 @@ vi.mock("agents", () => ({
     setState(s: any) {
       this.state = s;
     }
+    async listSchedules() {
+      return [];
+    }
+    async schedule(when: Date) {
+      await this.ctx.storage.setAlarm(when.getTime());
+    }
     sql(..._args: any[]) {
       return undefined;
     }

@@ -20,9 +20,11 @@ vi.mock("agents", () => ({
     setState(s: any) {
       this.state = s;
     }
-    // Tagged-template stub: ingest() upserts into cf_agents_schedules via this.sql
-    sql(..._args: any[]) {
-      return undefined;
+    async listSchedules() {
+      return [];
+    }
+    async schedule(when: Date) {
+      await this.ctx.storage.setAlarm(when.getTime());
     }
   },
 }));

@@ -40,7 +40,8 @@ export class ConversationsRepo {
 
     const now = Date.now();
     await this.db.run(
-      `INSERT INTO conversations (id, channel, channel_user_id, display_name, started_at, last_message_at)
+      // OR IGNORE: dos primeros mensajes a la vez intentan crearla los dos.
+      `INSERT OR IGNORE INTO conversations (id, channel, channel_user_id, display_name, started_at, last_message_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
       [id, channel, channelUserId, displayName ?? null, now, now],
     );

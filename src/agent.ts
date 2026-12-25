@@ -186,11 +186,6 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       imageRetryCount: hasImage ? 0 : this.state.imageRetryCount,
     });
 
-    // Schedule buffer processing via the agents SDK scheduler.
-    // The SDK overrides alarm() to dispatch named callbacks from its
-    // cf_agents_schedules table, so raw ctx.storage.setAlarm() alone won't
-    // invoke our code. We upsert a fixed 'msg-buffer' row (so rapid messages
-    // debounce to a single fire) and set the raw alarm as the trigger.
     // Rescue for stranded messages: a Cloudflare alarm can silently fail to
     // fire. When that happens the customer's message sits in the buffer until
     // they write again — we saw a real customer wait 11 minutes before typing
@@ -200,14 +195,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     const oldestAt = pending[0]?.receivedAt ?? Date.now();
     const hasStranded = Date.now() - oldestAt > cfg.bufferMs * 2;
     const alarmAt = Date.now() + (hasStranded ? 500 : cfg.bufferMs);
-    const alarmAtSec = Math.floor(alarmAt / 1000);
-    this.sql`
-      INSERT OR REPLACE INTO cf_agents_schedules
-        (id, callback, payload, type, time, created_at)
-      VALUES
-        ('msg-buffer', 'processBuffer', '{}', 'delayed', ${alarmAtSec}, unixepoch())
-    `;
-    await this.ctx.storage.setAlarm(alarmAt);
+    await this.programarBuffer(alarmAt);
     // Cheap guard against the lost alarm: if it didn't get registered, retry
     // once and leave a trace in the log.
     if ((await this.ctx.storage.getAlarm()) === null) {
@@ -348,6 +336,20 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       });
     } catch (e) {
       console.error("[SupportAgent] aviso de fallo al dueño falló:", e);
+    }
+  }
+
+  /**
+   * Programa el procesamiento del buffer y retira los que ya estaban pendientes,
+   * para que varios mensajes seguidos se contesten juntos. Se listan ANTES de
+   * crear el nuevo: si dos mensajes entran a la vez, ninguno borra el del otro.
+   * Siempre por la API pública del SDK: sus tablas internas cambian entre versiones.
+   */
+  private async programarBuffer(alarmAt: number): Promise<void> {
+    const previos = await this.listSchedules();
+    await this.schedule(new Date(alarmAt), "processBuffer");
+    for (const p of previos) {
+      if (p.callback === "processBuffer") await this.cancelSchedule(p.id);
     }
   }
 
