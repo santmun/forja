@@ -40,4 +40,14 @@ describe("captureLeadTool", () => {
     expect(list).toHaveLength(1);
     expect(list[0].intent).toBe("Corte + barba 5pm");
   });
+
+  it("por WhatsApp usa el número del cliente si no dio otro contacto", async () => {
+    const convs = new ConversationsRepo(new Db(env.DB));
+    const wa = await convs.getOrCreate("whatsapp", "5215512345678");
+    await captureLeadTool(env, () => wa.id).execute!({ intent: "Cita" }, {} as any);
+    await captureLeadTool(env, () => wa.id).execute!({ intent: "Otra", contact: "ana@correo.com" }, {} as any);
+    await captureLeadTool(env, () => convId).execute!({ intent: "Telegram" }, {} as any);
+    const porIntent = Object.fromEntries((await leads.list(10)).map((l) => [l.intent, l.contact]));
+    expect(porIntent).toEqual({ Cita: "+5215512345678", Otra: "ana@correo.com", Telegram: null });
+  });
 });
