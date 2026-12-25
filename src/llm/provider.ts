@@ -1,8 +1,10 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createXai } from "@ai-sdk/xai";
+import { defaultSettingsMiddleware, wrapLanguageModel } from "ai";
 import type { Env } from "../env";
 import type { Tier } from "../upgrade/modelSelector";
+import { modeloVigente } from "./retirados";
 import { egressFetch, sanitizeHeaderValue } from "../http/egress";
 
 /**
@@ -17,17 +19,17 @@ export type LlmProvider = "anthropic" | "openai" | "xai";
 
 const ANTHROPIC_DEFAULTS: Record<Tier, string> = {
   fast: "claude-haiku-4-5-20251001",
-  smart: "claude-sonnet-4-5-20250929",
+  smart: "claude-sonnet-5",
 };
 
 const OPENAI_DEFAULTS: Record<Tier, string> = {
-  fast: "gpt-4o-mini",
-  smart: "gpt-4o",
+  fast: "gpt-6-luna",
+  smart: "gpt-6-luna",
 };
 
 const XAI_DEFAULTS: Record<Tier, string> = {
-  fast: "grok-4-fast-non-reasoning",
-  smart: "grok-4",
+  fast: "grok-4.3",
+  smart: "grok-4.5",
 };
 
 /**
@@ -43,17 +45,16 @@ export interface LlmOverrides {
 
 /** Models offered in the dashboard picker. */
 export const CURATED_MODELS: { id: string; label: string; provider: LlmProvider }[] = [
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 · el más rápido y barato", provider: "anthropic" },
   { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5 · rápido y barato", provider: "anthropic" },
-  { id: "claude-sonnet-4-5-20250929", label: "Claude Sonnet 4.5 · equilibrado", provider: "anthropic" },
-  { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6 · el mejor equilibrio", provider: "anthropic" },
-  { id: "claude-opus-4-6", label: "Claude Opus 4.6 · máxima inteligencia", provider: "anthropic" },
-  { id: "gpt-4o-mini", label: "GPT-4o mini · rápido y barato", provider: "openai" },
-  { id: "gpt-4o", label: "GPT-4o · equilibrado", provider: "openai" },
-  { id: "gpt-4.1-mini", label: "GPT-4.1 mini · rápido", provider: "openai" },
-  { id: "gpt-4.1", label: "GPT-4.1 · más capaz", provider: "openai" },
-  { id: "grok-4-fast-non-reasoning", label: "Grok 4 Fast · rápido y barato", provider: "xai" },
-  { id: "grok-3-mini", label: "Grok 3 mini · económico", provider: "xai" },
-  { id: "grok-4", label: "Grok 4 · más capaz", provider: "xai" },
+  { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6 · el mejor equilibrio", provider: "anthropic" },
+  { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6 · equilibrado", provider: "anthropic" },
+  { id: "claude-opus-5-6", label: "Claude Opus 5.6 · máxima inteligencia", provider: "anthropic" },
+  { id: "claude-opus-4-6", label: "Claude Opus 4.6 · más capaz", provider: "anthropic" },
+  { id: "gpt-6-luna", label: "GPT-6 Luna · rápido y barato", provider: "openai" },
+  { id: "grok-4.3", label: "Grok 4.3 · rápido y económico", provider: "xai" },
+  { id: "grok-4.5", label: "Grok 4.5 · equilibrado", provider: "xai" },
+  { id: "grok-4.7", label: "Grok 4.7 · más capaz", provider: "xai" },
 ];
 
 /**
@@ -135,6 +136,20 @@ function providerInit(env: Env, provider: LlmProvider, apiKey: string) {
 }
 
 /**
+ * GPT-6 en Chat Completions solo acepta tools con el razonamiento apagado
+ * (`reasoning_effort: "none"`); con el default responde 400 en cada mensaje.
+ */
+function sinRazonar(modelId: string, model: any): any {
+  if (!/^gpt-6/i.test(modelId)) return model;
+  return wrapLanguageModel({
+    model,
+    middleware: defaultSettingsMiddleware({
+      settings: { providerOptions: { openai: { reasoningEffort: "none" } } },
+    }),
+  });
+}
+
+/**
  * Build the AI SDK model for the given tier. Dashboard overrides (BYO key /
  * provider / concrete model) win over env. Si el dueño eligió un proveedor
  * para el que no hay NINGUNA llave (ni suya ni del sistema), caemos al default
@@ -168,7 +183,12 @@ export function createModel(env: Env, tier: Tier, ov?: LlmOverrides): ResolvedMo
     useOvModel = ""; // el modelo elegido era del proveedor sin llave — no aplica
   }
 
-  const modelId = useOvModel || modelIdFor(env, provider, tier);
+  const elegido = useOvModel || modelIdFor(env, provider, tier);
+  // Con un endpoint propio (Azure, OpenRouter…) el nombre lo define ese endpoint:
+  // solo se reemplaza cuando se habla con el proveedor o con AI Gateway.
+  const base = baseURLFor(env, provider);
+  const modelId =
+    !base || base.includes("gateway.ai.cloudflare.com") ? modeloVigente(elegido) : elegido;
 
   if (provider === "openai") {
     const openai = createOpenAI(providerInit(env, "openai", apiKey));
@@ -184,7 +204,7 @@ export function createModel(env: Env, tier: Tier, ov?: LlmOverrides): ResolvedMo
       typeof (openai as any).chat === "function"
         ? (openai as any).chat(modelId)
         : openai(modelId);
-    return { provider, modelId, model, supportsPromptCache: false };
+    return { provider, modelId, model: sinRazonar(modelId, model), supportsPromptCache: false };
   }
 
   if (provider === "xai") {

@@ -35,8 +35,8 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { WRANGLER_JS } from "./deploy-check";
 import { evalScenarios } from "./eval-scenarios";
 
-// Sonnet 4.x — modelo juez. Sonnet evalúa las respuestas que produjo Haiku.
-export const JUDGE_MODEL = "claude-sonnet-4-5-20250929";
+// Modelo juez: Sonnet evalúa las respuestas que produjo Haiku.
+export const JUDGE_MODEL = "claude-sonnet-5";
 export const DEFAULT_THRESHOLD = 0.85;
 export const DEFAULT_WAIT_MS = 60_000;
 const POLL_MS = 5_000;

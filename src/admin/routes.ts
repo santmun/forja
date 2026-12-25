@@ -448,7 +448,8 @@ adminApp.get("/config/llm-test", async (c) => {
     const r = await generateText({
       model,
       prompt: "Responde únicamente: ok",
-      maxOutputTokens: 8,
+      // Los modelos nuevos piensan antes de contestar y eso cuenta contra el tope.
+      maxOutputTokens: 512,
     });
     const okText = r.text.trim().slice(0, 20) || "ok";
     return c.redirect(

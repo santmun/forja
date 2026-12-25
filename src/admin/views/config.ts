@@ -7,6 +7,7 @@ import type { Env } from "../../env";
 import { SETTING_KEYS } from "../../db/settings";
 import { renderBusinessContext } from "../../businessContext";
 import { CURATED_MODELS } from "../../llm/provider";
+import { modeloVigente } from "../../llm/retirados";
 import {
   CONTROL_LIST,
   valueToLevel,
@@ -103,7 +104,7 @@ const SELECT_STYLE =
 /** Sección "Modelo de IA": proveedor + API key propia + modelo concreto. */
 function renderLlmSection(settings: Record<string, string>, llmTest?: string): string {
   const provider = settings[SETTING_KEYS.llmProvider] ?? "";
-  const model = settings[SETTING_KEYS.llmModel] ?? "";
+  const model = modeloVigente(settings[SETTING_KEYS.llmModel] ?? "");
   const hasKey = (settings[SETTING_KEYS.llmApiKey] ?? "").trim() !== "";
   const keyTail = hasKey ? (settings[SETTING_KEYS.llmApiKey] ?? "").trim().slice(-4) : "";
 

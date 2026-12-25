@@ -356,7 +356,7 @@ describe("SupportAgent.alarm — multimodal last message (Task 6.3)", () => {
     await flushWaitUntil();
 
     const arg = streamTextMock.mock.calls[0][0];
-    expect(arg.model).toEqual({ modelId: "claude-sonnet-4-5-20250929" });
+    expect(arg.model).toEqual({ modelId: "claude-sonnet-5" });
   });
 
   it("si streamText tira 400, manda la respuesta de generateText (no el error genérico)", async () => {

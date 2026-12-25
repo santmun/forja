@@ -49,11 +49,11 @@ describe("resolveProvider", () => {
 describe("modelIdFor", () => {
   it("anthropic tier defaults", () => {
     expect(modelIdFor(env(), "anthropic", "fast")).toBe("claude-haiku-4-5-20251001");
-    expect(modelIdFor(env(), "anthropic", "smart")).toBe("claude-sonnet-4-5-20250929");
+    expect(modelIdFor(env(), "anthropic", "smart")).toBe("claude-sonnet-5");
   });
   it("openai tier defaults", () => {
-    expect(modelIdFor(env(), "openai", "fast")).toBe("gpt-4o-mini");
-    expect(modelIdFor(env(), "openai", "smart")).toBe("gpt-4o");
+    expect(modelIdFor(env(), "openai", "fast")).toBe("gpt-6-luna");
+    expect(modelIdFor(env(), "openai", "smart")).toBe("gpt-6-luna");
   });
   it("env overrides win", () => {
     expect(modelIdFor(env({ OPENAI_MODEL_SMART: "gpt-5" }), "openai", "smart")).toBe("gpt-5");
@@ -72,11 +72,11 @@ describe("createModel", () => {
     const r = createModel(env({ LLM_PROVIDER: "openai", OPENAI_API_KEY: "sk-oa" }), "smart");
     expect(r.provider).toBe("openai");
     expect(r.supportsPromptCache).toBe(false);
-    expect(r.modelId).toBe("gpt-4o");
+    expect(r.modelId).toBe("gpt-6-luna");
   });
   it("usa Chat Completions (openai.chat), no la Responses API default", () => {
-    const r = createModel(env({ LLM_PROVIDER: "openai", OPENAI_API_KEY: "sk-oa" }), "smart");
-    expect(r.model).toEqual({ p: "openai", modelId: "gpt-4o", api: "chat" });
+    const r = createModel(env({ LLM_PROVIDER: "openai", OPENAI_API_KEY: "sk-oa", OPENAI_MODEL_SMART: "otro-modelo" }), "smart");
+    expect(r.model).toEqual({ p: "openai", modelId: "otro-modelo", api: "chat" });
   });
 
   it("limpia CR/LF de la API key (secret pegado en Git Bash de Windows)", () => {

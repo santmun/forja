@@ -155,7 +155,7 @@ pnpm db:apply:remote
 Antes de guardar la llave, pregúntale al miembro qué proveedor quiere usar. Preséntale los dos con sus pros y contras (precio vs potencia) y dile que **lo puede cambiar después** sin reinstalar:
 
 - **Anthropic (Claude)** — *recomendado por default.* La opción más potente y precisa para atención al cliente. Usa el modelo económico (Haiku) por defecto y sube a uno más potente (Sonnet) solo cuando la conversación lo amerita. Cuesta un poco más por mensaje, pero la calidad es la mejor. Llave en `https://console.anthropic.com/api-keys`.
-- **OpenAI (GPT)** — la alternativa *más económica*. Usa `gpt-4o-mini` por defecto (muy barato) y sube a `gpt-4o` cuando hace falta. Ideal si ya tiene saldo en OpenAI o quiere el costo más bajo; la calidad es muy buena, aunque en casos difíciles Claude suele responder mejor. Llave en `https://platform.openai.com/api-keys`.
+- **OpenAI (GPT)** — la alternativa *más económica*. Usa `gpt-6-luna` (muy barato) para todo. Ideal si ya tiene saldo en OpenAI o quiere el costo más bajo; la calidad es muy buena, aunque en casos difíciles Claude suele responder mejor. Llave en `https://platform.openai.com/api-keys`.
 
 Resumen para decirle:
 - **Quiero la mejor calidad / es lo recomendado → Anthropic.**
