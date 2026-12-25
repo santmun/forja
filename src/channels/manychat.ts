@@ -1,4 +1,5 @@
 import type { ChannelAdapter, IncomingMessage, OutgoingReply } from "./shared";
+import { reportSendFailure } from "./shared";
 import type { Env } from "../env";
 import { egressFetch } from "../http/egress";
 
@@ -140,7 +141,7 @@ export const manychatAdapter: ChannelAdapter = {
     for (let i = 0; i < reply.chunks.length; i++) {
       const delay = i === 0 ? 0 : reply.interChunkDelayMs ?? 1000;
       if (delay > 0) await new Promise((r) => setTimeout(r, delay));
-      await egressFetch(`${MANYCHAT_API}/sending/sendContent`, {
+      const res = await egressFetch(`${MANYCHAT_API}/sending/sendContent`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -157,6 +158,7 @@ export const manychatAdapter: ChannelAdapter = {
           },
         }),
       });
+      if (!res.ok) await reportSendFailure("manychat sendContent", res, reply.strict);
     }
   },
 };

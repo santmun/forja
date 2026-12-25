@@ -1,11 +1,14 @@
 import { Hono } from "hono";
 import type { Env } from "./env";
-import type { ChannelAdapter } from "./channels/shared";
+import type { ChannelAdapter, IncomingMessage } from "./channels/shared";
+import { IgnoredUpdate } from "./channels/shared";
 import { telegramAdapter } from "./channels/telegram";
 import { manychatAdapter } from "./channels/manychat";
-import { twilioAdapter } from "./channels/twilio";
+import { twilioAdapter, twilioSignature } from "./channels/twilio";
 import { parseMetaEvents, verifyMetaSignature } from "./channels/meta";
-import { parseWhatsAppEvents, serveWhatsAppMedia } from "./channels/whatsapp";
+import { parseWhatsAppEvents, parseWhatsAppStatuses, serveWhatsAppMedia } from "./channels/whatsapp";
+import { applyWhatsAppStatuses } from "./db/deliveries";
+import { forgetSeen, purgeSeen, seenBefore } from "./db/dedup";
 import { adminApp } from "./admin/routes";
 import { purgeOldMessages } from "./crons/purgeOldMessages";
 import { DAILY_CRON, isNightlyTick } from "./crons/schedule";
@@ -15,7 +18,7 @@ import { Db } from "./db/client";
 import { SettingsRepo, SETTING_KEYS } from "./db/settings";
 import { detectKind } from "./learn/fieldPath";
 import { saveCapture, isLearnMode } from "./learn/mapping";
-import { tokensMatch, manychatWebhookAllowed } from "./http-auth";
+import { tokensMatch, manychatWebhookAllowed, telegramWebhookAllowed } from "./http-auth";
 import { apiApp } from "./api";
 import { getAgentStub } from "./agentStub";
 
@@ -25,37 +28,53 @@ const app = new Hono<{ Bindings: Env }>();
 
 app.get("/health", (c) => c.text("ok", 200));
 
-// Parse the provider payload via the channel adapter, derive the per-user DO id
-// (channel + ':' + channelUserId), and forward the normalized message to the
-// SupportAgent's `/ingest` endpoint. The DO buffers + schedules the alarm.
-async function routeToAgent(c: { req: { raw: Request }; env: Env; text: (t: string, s: number) => Response }, adapter: ChannelAdapter) {
+// Entrega un mensaje al Durable Object de su conversación (canal + ':' + id del
+// cliente). Un reenvío del canal se descarta; si la entrega falla se quita la
+// marca y se lanza, para que el canal lo vuelva a mandar.
+async function ingestOnce(env: Env, msg: IncomingMessage): Promise<void> {
+  const id = msg.providerMessageId;
+  if (id && (await seenBefore(new Db(env.DB), id))) return;
   try {
-    const env = c.env;
-    const msg = await adapter.parseIncoming(c.req.raw, env);
-    const stub = getAgentStub(env, `${msg.channel}:${msg.channelUserId}`);
-    // Call the agent directly via RPC. Do NOT use stub.fetch(): the `agents` SDK
-    // intercepts the Durable Object fetch and expects partyserver namespace/room
-    // headers, so an ad-hoc fetch to /ingest fails to connect. RPC invokes the
-    // method directly — it buffers the message and schedules the alarm.
-    await stub.ingest(msg);
-    // Twilio treats the webhook's HTTP body as a reply to send. The real reply
-    // is delivered asynchronously via the REST API, so ack with empty TwiML
-    // (`<Response></Response>`) to tell Twilio to send nothing. Other channels
-    // ignore the body, so a plain "ok" is fine for them.
-    if (msg.channel === "twilio") {
-      return new Response("<Response></Response>", {
-        status: 200,
-        headers: { "Content-Type": "text/xml" },
-      });
-    }
-    return c.text("ok", 200);
-  } catch (e: any) {
-    console.error("webhook error:", e);
-    return c.text(`err: ${e?.message ?? e}`, 500);
+    // RPC, no stub.fetch(): the `agents` SDK intercepts the Durable Object fetch
+    // and expects partyserver namespace/room headers.
+    await getAgentStub(env, `${msg.channel}:${msg.channelUserId}`).ingest(msg);
+  } catch (e) {
+    if (id) await forgetSeen(new Db(env.DB), id);
+    throw e;
   }
 }
 
-app.post("/webhooks/telegram", (c) => routeToAgent(c, telegramAdapter));
+/** Varios mensajes en un POST: uno que falla no deja sin entregar a los demás. */
+async function ingestAll(env: Env, msgs: IncomingMessage[]): Promise<boolean> {
+  let ok = true;
+  for (const msg of msgs) {
+    await ingestOnce(env, msg).catch((e) => {
+      ok = false;
+      console.error(`ingest ${msg.channel}:`, e);
+    });
+  }
+  return ok;
+}
+
+async function routeToAgent(c: { req: { raw: Request }; env: Env; text: (t: string, s: number) => Response }, adapter: ChannelAdapter) {
+  try {
+    await ingestOnce(c.env, await adapter.parseIncoming(c.req.raw, c.env));
+    return c.text("ok", 200);
+  } catch (e) {
+    if (e instanceof IgnoredUpdate) return c.text("ignored", 200);
+    // El detalle va al log, no a quien llamó: puede traer URLs con el token.
+    console.error("webhook error:", e);
+    return c.text("error", 500);
+  }
+}
+
+app.post("/webhooks/telegram", (c) => {
+  if (!telegramWebhookAllowed(c.req.raw, c.env)) {
+    console.warn("telegram webhook rechazado: el secret_token no coincide con TELEGRAM_WEBHOOK_SECRET");
+    return c.text("forbidden", 403);
+  }
+  return routeToAgent(c, telegramAdapter);
+});
 // ManyChat — guarded by the X-Api-Key header the setup guide already asks for.
 // No-op until MANYCHAT_WEBHOOK_SECRET is set, so existing bots keep working.
 app.post("/webhooks/manychat", (c) => {
@@ -68,18 +87,28 @@ app.post("/webhooks/manychat", (c) => {
 // WhatsApp (Twilio): rutea el mensaje entrante al bot de clientes (Claude). El
 // body se lee UNA vez; ack con TwiML vacío para que Twilio no reenvíe el cuerpo
 // como mensaje.
+const twiml = () =>
+  new Response("<Response></Response>", { status: 200, headers: { "Content-Type": "text/xml" } });
+
 app.post("/webhooks/twilio", async (c) => {
+  // Twilio firma cada webhook con el Auth Token que el bot ya usa para enviar.
+  if (c.env.TWILIO_AUTH_TOKEN && c.env.TWILIO_VALIDATE_SIGNATURE !== "off") {
+    const params = new URLSearchParams(await c.req.raw.clone().text());
+    const expected = await twilioSignature(c.req.url, params, c.env.TWILIO_AUTH_TOKEN);
+    if (!tokensMatch(c.req.header("X-Twilio-Signature") ?? "", expected)) {
+      console.warn("twilio webhook rechazado: la firma no coincide (¿TWILIO_AUTH_TOKEN viejo o un proxy que cambia la URL?)");
+      return c.text("forbidden", 403);
+    }
+  }
   let msg;
   try {
     msg = await twilioAdapter.parseIncoming(c.req.raw, c.env);
   } catch (e) {
     console.error("twilio parse error:", e);
-    return new Response("<Response></Response>", { status: 200, headers: { "Content-Type": "text/xml" } });
+    return twiml();
   }
-  await getAgentStub(c.env, `${msg.channel}:${msg.channelUserId}`)
-    .ingest(msg)
-    .catch((e) => console.error("ingest:", e));
-  return new Response("<Response></Response>", { status: 200, headers: { "Content-Type": "text/xml" } });
+  await ingestAll(c.env, [msg]);
+  return twiml();
 });
 
 // --- Meta oficial (Facebook Messenger + Instagram DMs, sin ManyChat) --------
@@ -125,14 +154,14 @@ app.post("/webhooks/meta", async (c) => {
     return c.text("EVENT_RECEIVED", 200);
   }
 
-  for (const msg of parseMetaEvents(body as any)) {
+  const msgs = parseMetaEvents(body as any).filter(
     // Anti-duplicado: cuando IG_DM_SOURCE="manychat", los DMs de Instagram
     // entran SOLO por el webhook de ManyChat — el canal oficial los ignora
     // (si no, cada DM se procesa DOBLE: 2x LLM, 2x respuestas al lead y
     // colisiones de rate limit en ráfagas de historias).
-    if (msg.channel === "instagram" && c.env.IG_DM_SOURCE === "manychat") continue;
-    await getAgentStub(c.env, `${msg.channel}:${msg.channelUserId}`).ingest(msg);
-  }
+    (msg) => !(msg.channel === "instagram" && c.env.IG_DM_SOURCE === "manychat"),
+  );
+  if (!(await ingestAll(c.env, msgs))) return c.text("error", 500);
   return c.text("EVENT_RECEIVED", 200);
 });
 
@@ -165,9 +194,20 @@ app.post("/webhooks/whatsapp", async (c) => {
     return c.text("bad json", 400);
   }
   const origin = c.env.DASHBOARD_BASE_URL || new URL(c.req.url).origin;
-  for (const msg of await parseWhatsAppEvents(body as any, c.env, origin)) {
-    await getAgentStub(c.env, `${msg.channel}:${msg.channelUserId}`).ingest(msg);
+  const waBody = body as any;
+  const delivered = await ingestAll(c.env, await parseWhatsAppEvents(waBody, c.env, origin));
+  // Recibos (sent/delivered/read/failed). No son mensajes: se guardan por wamid.
+  // Si la tabla aún no existe, no tumbamos el webhook — Meta reintentaría y
+  // el mensaje del cliente se procesaría dos veces.
+  const statuses = parseWhatsAppStatuses(waBody);
+  if (statuses.length) {
+    try {
+      await applyWhatsAppStatuses(new Db(c.env.DB), statuses);
+    } catch (err) {
+      console.error("whatsapp statuses:", err instanceof Error ? err.message : err);
+    }
   }
+  if (!delivered) return c.text("error", 500);
   return c.text("EVENT_RECEIVED", 200);
 });
 
@@ -276,6 +316,7 @@ export default {
 
     // Daily cron (wrangler.toml: "0 3 * * *") — purge messages older than 90 days.
     await purgeOldMessages(env);
+    await purgeSeen(new Db(env.DB));
     // Corrida nocturna del Analista de insights (F2). No debe tumbar la purga.
     await analyzeConversations(env, { limit: 50 }).catch((e) => console.error("insights:", e));
     // Flywheel (F5): detecta huecos de KB y lecciones de takeovers → propone

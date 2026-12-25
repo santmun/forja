@@ -49,11 +49,13 @@ export interface Env {
   OPENAI_API_KEY?: string;  // alternative LLM provider (see LLM_PROVIDER)
   RESEND_API_KEY?: string;
   TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_WEBHOOK_SECRET?: string;  // el mismo valor que se pasa como secret_token en setWebhook; sin él no se valida quién llama
   MANYCHAT_API_KEY?: string;
   MANYCHAT_WEBHOOK_SECRET?: string;  // shared secret expected in the X-Api-Key header on /webhooks/manychat; unset = guard off
   MANYCHAT_CONTENT_TYPE?: "instagram" | "whatsapp" | "telegram" | "messenger"; // ManyChat channel for sendContent; defaults to "instagram"
   TWILIO_ACCOUNT_SID?: string;
   TWILIO_AUTH_TOKEN?: string;
+  TWILIO_VALIDATE_SIGNATURE?: string;  // "off" = no revisar la firma (solo si un proxy cambia la URL del webhook)
   TWILIO_WA_FROM?: string;
   TWILIO_HANDOFF_CONTENT_SID?: string;  // approved WhatsApp template for owner handoff DM
   // Meta oficial (Facebook Messenger + Instagram DMs, sin ManyChat).

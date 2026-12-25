@@ -9,6 +9,7 @@
 //  • GET de verificación (handshake con META_VERIFY_TOKEN) — lo maneja index.ts.
 //  • Validar la firma X-Hub-Signature-256 de cada POST — verifyMetaSignature().
 import type { ChannelAdapter, IncomingMessage, OutgoingReply, ChannelId } from "./shared";
+import { reportSendFailure } from "./shared";
 import type { Env } from "../env";
 import { egressFetch } from "../http/egress";
 
@@ -67,6 +68,7 @@ export function parseMetaEvents(body: MetaWebhookBody): IncomingMessage[] {
         isOwnerMessage: false,
         receivedAt: Date.now(),
         rawPayload: ev,
+        providerMessageId: m.mid,
       });
     }
   }
@@ -167,8 +169,7 @@ export const metaAdapter: ChannelAdapter = {
       // falla, logéalo con el cuerpo para ver el motivo exacto (permiso, ventana
       // de 24h, recipiente inválido, etc.).
       if (!res.ok) {
-        const errBody = await res.text().catch(() => "");
-        console.error(`meta sendReply ${res.status} ${useIG ? "IG" : "FB"}: ${errBody}`);
+        await reportSendFailure(`meta sendReply ${useIG ? "IG" : "FB"}`, res, reply.strict);
       }
     }
   },

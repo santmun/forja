@@ -391,12 +391,18 @@ uno → se pone VERDE en `/admin/conexiones` → sigues. Todas las guías viven 
    ```bash
    wrangler secret put TELEGRAM_BOT_TOKEN
    ```
-7. **Registra el webhook** (esto es lo que hace que tu bot reciba los mensajes):
+7. **Crea el secreto del webhook** (obligatorio — sin él, cualquiera con la URL del
+   worker puede inyectarle mensajes al bot). Genera un valor aleatorio y guárdalo:
    ```bash
-   curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook?url=$WORKER_URL/webhooks/telegram"
+   SECRETO=$(openssl rand -hex 24) && echo "$SECRETO" | wrangler secret put TELEGRAM_WEBHOOK_SECRET
+   ```
+8. **Registra el webhook CON el secreto** (esto es lo que hace que tu bot reciba los mensajes):
+   ```bash
+   curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook?url=$WORKER_URL/webhooks/telegram&secret_token=$SECRETO"
    ```
    Verifica que la respuesta diga `"ok":true`. (Sustituye `$TELEGRAM_BOT_TOKEN` y `$WORKER_URL` por los valores reales.)
-8. ✅ Dile al miembro: "Recarga tu panel → **Conexiones**. Telegram debe estar en **verde**." Si no, revisa el troubleshooting antes de seguir.
+   Telegram repetirá ese secreto en cada webhook y el worker rechaza (403) lo que no lo traiga.
+9. ✅ Dile al miembro: "Recarga tu panel → **Conexiones**. Telegram debe estar en **verde**." Si no, revisa el troubleshooting antes de seguir.
 
 #### Sub-flujo ManyChat
 

@@ -1,4 +1,5 @@
 import type { ChannelAdapter, IncomingMessage, OutgoingReply } from "./shared";
+import { IgnoredUpdate, reportSendFailure } from "./shared";
 import type { Env } from "../env";
 import { egressFetch } from "../http/egress";
 
@@ -36,7 +37,7 @@ export const telegramAdapter: ChannelAdapter = {
   async parseIncoming(request: Request, env: Env): Promise<IncomingMessage> {
     const update = (await request.json()) as TgUpdate;
     const msg = update.message;
-    if (!msg) throw new Error("not a message update");
+    if (!msg?.from) throw new IgnoredUpdate("telegram: no es un mensaje");
     const channelUserId = String(msg.from.id);
     const displayName = msg.from.first_name;
     let text = msg.text;
@@ -65,6 +66,7 @@ export const telegramAdapter: ChannelAdapter = {
         channelUserId === String(env.OWNER_TELEGRAM_CHAT_ID),
       receivedAt: Date.now(),
       rawPayload: update,
+      providerMessageId: update.update_id != null ? `tg:${update.update_id}` : undefined,
     };
   },
 
@@ -80,11 +82,12 @@ export const telegramAdapter: ChannelAdapter = {
       }).catch(() => {});
       const delay = i === 0 ? 0 : reply.interChunkDelayMs ?? 1000;
       if (delay > 0) await new Promise((r) => setTimeout(r, delay));
-      await egressFetch(`${TG_API}${token}/sendMessage`, {
+      const res = await egressFetch(`${TG_API}${token}/sendMessage`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: reply.channelUserId, text: reply.chunks[i] }),
       });
+      if (!res.ok) await reportSendFailure("telegram sendMessage", res, reply.strict);
     }
   },
 

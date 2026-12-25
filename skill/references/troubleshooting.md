@@ -103,8 +103,10 @@ bindings creados. Si falta algo, se detiene y te dice qué.
 
 | Síntoma | Causa | Cómo arreglarlo |
 |---|---|---|
-| El bot no responde en Telegram | el webhook no está configurado o apunta mal | corre el `setWebhook` de la guía de Telegram apuntando a `https://<tu-worker>.workers.dev/telegram` |
-| Telegram: el webhook responde error | token mal o URL incorrecta | verifica con `getWebhookInfo`; revisa `TELEGRAM_BOT_TOKEN` y que la URL termine en `/telegram` |
+| El bot no responde en Telegram | el webhook no está configurado o apunta mal | corre el `setWebhook` de la guía de Telegram apuntando a `https://<tu-worker>.workers.dev/webhooks/telegram` |
+| Telegram: el webhook responde error | token mal o URL incorrecta | verifica con `getWebhookInfo`; revisa `TELEGRAM_BOT_TOKEN` y que la URL termine en `/webhooks/telegram` |
+| Telegram dejó de responder después de poner `TELEGRAM_WEBHOOK_SECRET` (el log dice `telegram webhook rechazado`) | el `setWebhook` se corrió sin `secret_token`, o con otro valor | vuelve a crear el secreto y a registrar el webhook en el mismo momento (Paso 3 de la guía de Telegram) |
+| Twilio dejó de responder y el log dice `la firma no coincide` | `TWILIO_AUTH_TOKEN` viejo, o un proxy cambia la URL del webhook | guarda el Auth Token vigente; si de verdad usas un proxy, pon la var `TWILIO_VALIDATE_SIGNATURE = "off"` |
 | El bot tarda mucho en responder (>10s) | el buffer de mensajes está alto | baja `BUFFER_SECONDS` en `wrangler.toml` (ej. `5`) y redeploya |
 | Un mensaje largo (varios datos a la vez) no recibe respuesta; un "hola" sí | el turno del LLM pasaba de 30s dentro del candado del Durable Object | esta versión saca el turno del candado (`waitUntil`). Redeploya. En logs viejos: `blockConcurrencyWhile() … waited for too long` |
 | El bot agrupa varios mensajes en una sola respuesta | comportamiento esperado del buffer | si lo quieres más reactivo baja `BUFFER_SECONDS`; si quieres que junte más, súbelo |
