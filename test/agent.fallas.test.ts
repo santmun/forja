@@ -216,4 +216,26 @@ describe("el bot no deja al cliente en seco cuando la IA falla", () => {
     await agent.turnChain;
     expect(sendReply.mock.calls.map((c: any) => c[0].chunks.join(""))).toEqual(["primera", "segunda"]);
   }, 20_000);
+
+  it("un humano tomó el control mientras el mensaje esperaba → el bot lo guarda y no contesta", async () => {
+    const agent = makeAgent();
+    const sendReply = stubTurn("Hola");
+    vi.spyOn(ConversationsRepo.prototype, "isPaused").mockResolvedValue(true);
+    agent.state.pendingMessages = [{ text: "Hola", receivedAt: Date.now() }];
+    await agent.processBuffer();
+    expect(MessagesRepo.prototype.append).toHaveBeenCalledWith("conv-1", "user", "Hola");
+    expect(streamTextMock).not.toHaveBeenCalled();
+    expect(sendReply).not.toHaveBeenCalled();
+  });
+
+  it("el dueño probando su bot en Telegram no lo pausa", async () => {
+    const agent = makeAgent();
+    stubTurn("Hola");
+    vi.spyOn(ConversationsRepo.prototype, "getOrCreate").mockResolvedValue({ id: "conv-1" } as any);
+    vi.spyOn(ConversationsRepo.prototype, "isPaused").mockResolvedValue(false);
+    const pausar = vi.spyOn(ConversationsRepo.prototype, "setPausedUntil").mockResolvedValue(undefined as any);
+    await agent.ingest({ channel: "telegram", channelUserId: "1", text: "Hola", isOwnerMessage: true });
+    expect(pausar).not.toHaveBeenCalled();
+    expect(agent.state.pendingMessages).toHaveLength(1);
+  });
 });

@@ -80,15 +80,28 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       conversationId: conv.id,
     });
 
-    // Owner intervened → pause the bot, do NOT process this as user input
-    if (payload.isOwnerMessage) {
-      const pausedUntil = Date.now() + 60 * 60 * 1000;
-      await convs.setPausedUntil(conv.id, pausedUntil);
-      return { acknowledged: true };
-    }
+    // Un mensaje de isOwnerMessage NO pausa el bot. Ese flag solo lo pone
+    // Telegram cuando quien escribe es OWNER_TELEGRAM_CHAT_ID, y en un chat 1 a 1
+    // el dueño no puede escribir en el hilo de un cliente: siempre es el dueño
+    // PROBANDO su bot. Pausar ahí creaba un ciclo (reanudar → probar → pausa).
+    // Tomar el control de verdad se hace desde el panel (responder o Pausar).
 
-    // If paused, ignore (bot stays silent)
+    // Media is processed BEFORE the pause checks on purpose: a paused
+    // conversation still has to leave the customer's message in the panel, and
+    // it has to be readable there — the transcript of a voice note, not
+    // "(audio)".
+    const { processedText, hasImage } = await this.processMedia(payload);
+
+    // Conversation paused (a human took over): the bot stays silent, but the
+    // customer's message MUST still be recorded. Otherwise it never shows up in
+    // the dashboard and the team has no way to see what it is supposed to
+    // answer by hand — which is the whole point of pausing.
+    //
+    // Seen in production on 2026-07-29: a teammate replied from his own phone
+    // while the conversation was paused and his message never reached the
+    // dashboard.
     if (await convs.isPaused(conv.id)) {
+      await this.recordWithoutReplying(db, conv.id, processedText);
       return { acknowledged: true };
     }
 
@@ -123,36 +136,16 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       }
     }
 
-    // Process media (audio → transcription, image → Pro-gated multimodal marker)
-    let processedText = payload.text ?? "";
-    let hasImage = false;
+    // Resolve effective config (D1 settings overlaid on env defaults).
+    // We need at least bot_paused (to decide whether to reply) and the buffer.
+    const cfg = await resolveAgentConfig(this.env, []);
 
-    if (payload.audioUrl) {
-      try {
-        const { transcribeAudio } = await import("./media/transcribe");
-        const result = await transcribeAudio(payload.audioUrl, this.env);
-        processedText = result.text || "(audio sin transcripción)";
-      } catch (e) {
-        console.error("[ingest] transcription failed:", e);
-        processedText = "(no pude entender el audio)";
-      }
-    }
-
-    if (payload.imageUrl) {
-      hasImage = true;
-      // Pro-only: if free tier, strip the image and inform the bot owner-side
-      if (!isPro(this.env)) {
-        processedText =
-          (processedText || "") +
-          "\n(El cliente mandó una imagen, pero tu plan no soporta análisis de imágenes.)";
-      } else {
-        processedText =
-          (processedText || "(imagen sin caption)") +
-          // MASKED: a Telegram file URL carries the bot token inside, and this
-          // marker gets persisted in D1 (and shown in the dashboard, and
-          // included in exports). See src/telegramFiles.ts.
-          `\n[IMAGE_URL: ${maskTelegramToken(payload.imageUrl)}]`;
-      }
+    // Bot apagado desde el panel: el mensaje se registra (el dueño lo tiene que
+    // poder leer) y no se responde. No entra al buffer: ya quedó en D1, y al
+    // reanudar se guardaría por segunda vez.
+    if (cfg.botPaused) {
+      await this.recordWithoutReplying(db, conv.id, processedText);
+      return { acknowledged: true };
     }
 
     // Append to buffer (we always persist the client's message)
@@ -165,16 +158,6 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       pendingMessages: pending,
       imageRetryCount: hasImage ? 0 : this.state.imageRetryCount,
     });
-
-    // Resolve effective config (D1 settings overlaid on env defaults).
-    // We need at least bot_paused (to decide whether to reply) and the buffer.
-    const cfg = await resolveAgentConfig(this.env, []);
-
-    // Owner paused the bot via the dashboard → keep the message buffered but
-    // stay silent: do NOT arm the alarm, so alarm() never runs.
-    if (cfg.botPaused) {
-      return { acknowledged: true };
-    }
 
     // Schedule buffer processing via the agents SDK scheduler.
     // The SDK overrides alarm() to dispatch named callbacks from its
@@ -207,6 +190,69 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     this.setState({ ...this.state, lastAlarmAt: alarmAt });
 
     return { acknowledged: true };
+  }
+
+  /**
+   * Audio → transcription, image → Pro-gated multimodal marker.
+   *
+   * Extracted from ingest() so the paused paths can record a READABLE message:
+   * the transcript of the voice note, not a placeholder.
+   */
+  private async processMedia(
+    payload: AgentIncomingPayload,
+  ): Promise<{ processedText: string; hasImage: boolean }> {
+    let processedText = payload.text ?? "";
+    let hasImage = false;
+
+    if (payload.audioUrl) {
+      try {
+        const { transcribeAudio } = await import("./media/transcribe");
+        const result = await transcribeAudio(payload.audioUrl, this.env);
+        processedText = result.text || "(audio sin transcripción)";
+      } catch (e) {
+        console.error("[ingest] transcription failed:", e);
+        processedText = "(no pude entender el audio)";
+      }
+    }
+
+    if (payload.imageUrl) {
+      hasImage = true;
+      // Pro-only: if free tier, strip the image and inform the bot owner-side
+      if (!isPro(this.env)) {
+        processedText =
+          (processedText || "") +
+          "\n(El cliente mandó una imagen, pero tu plan no soporta análisis de imágenes.)";
+      } else {
+        processedText =
+          (processedText || "(imagen sin caption)") +
+          // MASKED: a Telegram file URL carries the bot token inside, and this
+          // marker gets persisted in D1 (and shown in the dashboard, and
+          // included in exports). See src/telegramFiles.ts.
+          `\n[IMAGE_URL: ${maskTelegramToken(payload.imageUrl)}]`;
+      }
+    }
+
+    return { processedText, hasImage };
+  }
+
+  /**
+   * The bot is not going to answer this one, but the customer's message still
+   * has to end up in the dashboard so a human can pick it up.
+   *
+   * Best-effort on purpose: if D1 hiccups, the webhook must not fail — losing
+   * the record is bad, returning an error to the channel is worse.
+   */
+  private async recordWithoutReplying(
+    db: Db,
+    conversationId: string,
+    text: string,
+  ): Promise<void> {
+    if (!text.trim()) return;
+    try {
+      await new MessagesRepo(db).append(conversationId, "user", text);
+    } catch (e) {
+      console.error("[ingest] could not record the message while paused:", e);
+    }
   }
 
   /**
@@ -289,6 +335,10 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     // Persist user message
     await msgs.append(convId, "user", combined);
     await convs.touchLastMessage(convId);
+
+    // Alguien tomó el control mientras el mensaje esperaba en el buffer: queda
+    // registrado para el humano y el bot no se mete.
+    if (await convs.isPaused(convId).catch(() => false)) return;
 
     // Load history (last 20). Skip blank rows: a prior tool-only turn may have
     // persisted role=assistant content="" and Anthropic rejects empty blocks.
