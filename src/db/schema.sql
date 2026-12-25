@@ -215,3 +215,25 @@ UPDATE conversations SET open_ticket_id = NULL
 WHERE open_ticket_id IS NOT NULL
   AND (open_ticket_id NOT IN (SELECT id FROM tickets)
        OR open_ticket_id IN (SELECT id FROM tickets WHERE status = 'resolved'));
+
+-- Recibos de WhatsApp Cloud (sent / delivered / read / failed).
+-- Se ligan al mensaje saliente por el wamid que Graph devuelve al enviar.
+-- Un webhook que llega antes del insert deja message_id vacío y el envío lo completa.
+CREATE TABLE IF NOT EXISTS message_deliveries (
+  wamid TEXT PRIMARY KEY,
+  message_id TEXT,
+  conversation_id TEXT,
+  status TEXT NOT NULL,
+  error_code INTEGER,
+  error_title TEXT,
+  status_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_deliveries_message ON message_deliveries(message_id);
+CREATE INDEX IF NOT EXISTS idx_deliveries_conv ON message_deliveries(conversation_id);
+
+-- Mensajes ya recibidos, por id del proveedor (evita contestar dos veces un reenvío).
+CREATE TABLE IF NOT EXISTS processed_messages (
+  id TEXT PRIMARY KEY,
+  seen_at INTEGER NOT NULL
+);
