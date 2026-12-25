@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   reindexKb,
+  reindexFixtures,
   VectorizeDimensionError,
   isVectorizeDimensionMismatch,
   type KbChunk,
@@ -156,5 +157,45 @@ describe("reindexKb", () => {
     const { env, upsert } = makeEnv();
     upsert.mockRejectedValueOnce(new Error("network down"));
     await expect(reindexKb(env, makeChunks(1))).rejects.toThrow("network down");
+  });
+});
+
+describe("reindexFixtures", () => {
+  function env(prev: string[] | null, fail = false) {
+    const store: Record<string, string> = prev ? { kb_fixture_ids: JSON.stringify(prev) } : {};
+    const orden: string[] = [];
+    const e: any = {
+      AI: { run: async (_m: string, i: any) => ({ data: i.text.map(() => [0]) }) },
+      KB: {
+        upsert: vi.fn(async () => { orden.push("upsert"); if (fail) throw new Error("caído"); }),
+        deleteByIds: vi.fn(async () => { orden.push("delete"); }),
+      },
+      DB: {
+        prepare: (sql: string) => ({
+          bind: (...a: any[]) => ({
+            first: async () => (store[a[0]] ? { value: store[a[0]] } : null),
+            run: async () => { if (sql.includes("INSERT INTO settings")) store[a[0]] = a[1]; return {}; },
+          }),
+        }),
+      },
+    };
+    return { e, store, orden };
+  }
+  const chunk = (id: string) => ({ id, title: id, content: id }) as any;
+
+  it("borra del índice el archivo que se renombró, después de subir el nuevo", async () => {
+    const { e, store, orden } = env(["ficha", "horarios"]);
+    const r = await reindexFixtures(e, [chunk("ficha-2"), chunk("horarios")]);
+    expect(r).toEqual({ indexed: 2, removed: 1 });
+    expect(e.KB.deleteByIds).toHaveBeenCalledWith(["ficha"]);
+    expect(orden).toEqual(["upsert", "delete"]);
+    expect(JSON.parse(store.kb_fixture_ids)).toEqual(["ficha-2", "horarios"]);
+  });
+
+  it("si la subida falla no borra nada", async () => {
+    const { e, store } = env(["ficha"], true);
+    await expect(reindexFixtures(e, [chunk("ficha-2")])).rejects.toThrow();
+    expect(e.KB.deleteByIds).not.toHaveBeenCalled();
+    expect(JSON.parse(store.kb_fixture_ids)).toEqual(["ficha"]);
   });
 });

@@ -12,7 +12,7 @@ import { forgetSeen, purgeSeen, seenBefore } from "./db/dedup";
 import { adminApp } from "./admin/routes";
 import { purgeOldMessages } from "./crons/purgeOldMessages";
 import { DAILY_CRON, isNightlyTick } from "./crons/schedule";
-import { reindexKb, VectorizeDimensionError } from "./kb/reindex";
+import { reindexFixtures, VectorizeDimensionError } from "./kb/reindex";
 import { analyzeConversations } from "./insights/analyzer";
 import { Db } from "./db/client";
 import { SettingsRepo, SETTING_KEYS } from "./db/settings";
@@ -280,7 +280,7 @@ app.post("/kb/reindex", async (c) => {
     return c.json({ ok: false, error: "unauthorized" }, 401);
   }
   try {
-    const r = await reindexKb(c.env);
+    const r = await reindexFixtures(c.env);
     return c.json({ ok: true, indexed: r.indexed }, 200);
   } catch (e) {
     if (e instanceof VectorizeDimensionError) {

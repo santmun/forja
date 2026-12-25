@@ -1,3 +1,5 @@
+import { Db } from "../db/client";
+import { SettingsRepo } from "../db/settings";
 import type { Env } from "../env";
 import kbChunks from "../../scripts/kb-fixtures.json";
 
@@ -141,4 +143,42 @@ export async function reindexKb(
   }
 
   return { indexed };
+}
+
+/** Ids de los archivos de member/kb/ que están hoy en el índice. */
+const FIXTURE_IDS_KEY = "kb_fixture_ids";
+/** Tope de ids por llamada de deleteByIds. */
+const DELETE_BATCH = 100;
+
+/**
+ * Reindexa member/kb/ y borra del índice lo que ya no existe. El id sale del
+ * nombre del archivo: al renombrarlo o borrarlo, su vector viejo se quedaba para
+ * siempre y el bot seguía citando precios y datos retirados.
+ *
+ * Primero se indexa y después se borra: si algo falla a la mitad, el bot se
+ * queda con contenido de más, nunca sin contenido.
+ */
+export async function reindexFixtures(
+  env: Env,
+  chunks: KbChunk[] = kbChunks as KbChunk[],
+): Promise<{ indexed: number; removed: number }> {
+  const fixtures = Array.isArray(chunks) ? chunks : [];
+  const { indexed } = await reindexKb(env, fixtures);
+
+  const newIds = fixtures.map((c) => c.id);
+  let removed = 0;
+  try {
+    const settings = new SettingsRepo(new Db(env.DB));
+    const prev = await settings.get(FIXTURE_IDS_KEY);
+    const keep = new Set(newIds);
+    const orphans = (prev ? (JSON.parse(prev) as string[]) : []).filter((id) => !keep.has(id));
+    for (let i = 0; i < orphans.length; i += DELETE_BATCH) {
+      await env.KB.deleteByIds(orphans.slice(i, i + DELETE_BATCH));
+    }
+    removed = orphans.length;
+    await settings.set(FIXTURE_IDS_KEY, JSON.stringify(newIds));
+  } catch (e: unknown) {
+    console.warn(`reindexFixtures: no se limpiaron los vectores viejos: ${errorText(e)}`);
+  }
+  return { indexed, removed };
 }
