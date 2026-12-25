@@ -1,3 +1,6 @@
+# pnpm 9 exige `packages`; sin él no instala.
+packages:
+  - "."
 # Paquetes que sí pueden correr su script de instalación (los usa Wrangler).
 # `onlyBuiltDependencies` lo lee pnpm 10; `allowBuilds`, pnpm 11, que sin esta
 # lista detiene la instalación con ERR_PNPM_IGNORED_BUILDS.
