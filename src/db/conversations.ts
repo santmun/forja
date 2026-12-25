@@ -94,13 +94,20 @@ export class ConversationsRepo {
       "DELETE FROM conversation_insights WHERE conversation_id = ?",
       "DELETE FROM customer_facts WHERE conversation_id = ?",
       "DELETE FROM followup_sends WHERE conversation_id = ?",
+      "DELETE FROM tracked_links WHERE conversation_id = ?",
+      "DELETE FROM keyword_hits WHERE conversation_id = ?",
+      "DELETE FROM conv_labels WHERE conversation_id = ?",
+      "DELETE FROM template_sends WHERE conversation_id = ?",
+      "DELETE FROM message_deliveries WHERE conversation_id = ?",
       "DELETE FROM tickets WHERE conversation_id = ?",
       "UPDATE leads SET conversation_id = NULL WHERE conversation_id = ?",
       "DELETE FROM conversations WHERE id = ?",
     ]) {
-      // Una tabla que no exista en una instalación vieja no debe frenar el
-      // borrado de las demás.
-      await this.db.run(sql, [id]).catch(() => {});
+      // Una tabla que falte en una instalación vieja no frena lo demás. Cualquier
+      // otro error sí sale: decir "borrado" sin borrar sería peor.
+      await this.db.run(sql, [id]).catch((e) => {
+        if (!/no such table/i.test(String(e))) throw e;
+      });
     }
   }
 
