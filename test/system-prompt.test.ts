@@ -3,6 +3,7 @@ import {
   currentDateLine,
   renderSystemPrompt,
   systemPromptFromEnv,
+  temporalContext,
   type SystemPromptInput,
 } from "../src/system-prompt";
 
@@ -103,8 +104,10 @@ describe("systemPromptFromEnv", () => {
       BOT_LANGUAGE: "es",
       CALCOM_TIMEZONE: "Europe/Madrid",
     } as any;
-    const prompt = systemPromptFromEnv(env, ["scheduleAppointment"], "ctx");
-    expect(prompt).toContain("<contexto_temporal>");
+    const prompt = temporalContext(env);
+    expect(prompt).toMatch(/\d{1,2}:\d{2}/); // la hora: sin ella saludaba "buenos días" de noche
+    // Fuera del prompt grande: con los minutos adentro, el caché se perdía en cada mensaje.
+    expect(systemPromptFromEnv(env, ["scheduleAppointment"], "ctx")).not.toContain("<contexto_temporal>");
     expect(prompt).toContain("PALABRAS del cliente");
     expect(prompt).toContain("usa este calendario para el día de la semana");
     expect(prompt).not.toContain("y para toda fecha que pases a las tools");

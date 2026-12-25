@@ -320,7 +320,10 @@ describe("SupportAgent.alarm — multimodal last message (Task 6.3)", () => {
 
     const arg = streamTextMock.mock.calls[0][0];
     expect(Array.isArray(arg.system)).toBe(true);
-    expect(arg.system).toHaveLength(1);
+    // La fecha va aparte y sin caché: cambia cada minuto.
+    expect(arg.system).toHaveLength(2);
+    expect(arg.system[1].content).toContain("<contexto_temporal>");
+    expect(arg.system[1].providerOptions).toBeUndefined();
     expect(arg.system[0].role).toBe("system");
     expect(typeof arg.system[0].content).toBe("string");
     expect(arg.system[0].providerOptions).toEqual({

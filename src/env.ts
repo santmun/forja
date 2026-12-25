@@ -83,10 +83,11 @@ export interface Env {
 
   // ── Cal.com (agenda real para scheduleAppointment) ───────────────────────
   // Con estas vars, el bot consulta disponibilidad real y reserva en Cal.com.
-  // Sin ellas, scheduleAppointment solo registra la cita para que el dueño la confirme.
+  // Sin ellas, el bot no ofrece scheduleAppointment.
   CALCOM_API_KEY?: string;                 // secret: API key de Cal.com (cal_...)
   CALCOM_EVENT_TYPE_ID?: string;           // event type por defecto (numérico, como string)
   CALCOM_EVENT_TYPES?: string;             // opcional: JSON {"corte":123,"barba":456} servicio→eventTypeId
+  BOT_TIMEZONE?: string;                   // zona del negocio cuando no usa Cal.com (fechas del bot y del panel)
   CALCOM_TIMEZONE?: string;                // zona horaria (default America/Mexico_City)
   GOOGLE_SERVICE_ACCOUNT_JSON?: string;  // base64-encoded JSON
   OWNER_EMAIL: string;  // for handoff notifications (email)

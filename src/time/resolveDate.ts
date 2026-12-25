@@ -58,10 +58,11 @@ export type ResolveDateResult =
 
 /**
  * Zona del negocio para "hoy" / citas.
- * CALCOM_TIMEZONE gana (el calendario); si no, member/config.local.ts.
+ * CALCOM_TIMEZONE gana (el calendario), luego BOT_TIMEZONE (negocios sin
+ * agenda); si no, member/config.local.ts.
  */
-export function businessTimeZone(env: { CALCOM_TIMEZONE?: string }): string {
-  return (env.CALCOM_TIMEZONE || "").trim() || memberConfig.timezone || DEFAULT_TZ;
+export function businessTimeZone(env: { CALCOM_TIMEZONE?: string; BOT_TIMEZONE?: string }): string {
+  return (env.CALCOM_TIMEZONE || "").trim() || (env.BOT_TIMEZONE || "").trim() || memberConfig.timezone || DEFAULT_TZ;
 }
 
 /** YYYY-MM-DD de `now` en la zona dada (en-CA formatea ISO). */

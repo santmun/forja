@@ -20,6 +20,7 @@ import { selectModel } from "./upgrade/modelSelector";
 import type { Tier } from "./upgrade/modelSelector";
 import { monthIaCostUsd, applyBudgetGuard } from "./budget";
 import { CustomerFactsRepo } from "./db/facts";
+import { temporalContext } from "./system-prompt";
 import { createModel } from "./llm/provider";
 import { formatLlmError } from "./llm/errorDetail";
 import { runLlmTurn } from "./llm/runTurn";
@@ -437,6 +438,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
           ? { providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } }
           : {}),
       },
+      { role: "system", content: temporalContext(this.env) },
     ];
 
     // Customer memory (flywheel): facts extracted by the insights analyzer are

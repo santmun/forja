@@ -68,7 +68,7 @@ describe("Worker entry", () => {
     });
 
     it("devuelve un mensaje claro si el índice de Vectorize no es de 1024", async () => {
-      const spy = vi.spyOn(await import("../src/kb/reindex"), "reindexKb").mockRejectedValueOnce(
+      const spy = vi.spyOn(await import("../src/kb/reindex"), "reindexFixtures").mockRejectedValueOnce(
         new VectorizeDimensionError(
           "El índice de Vectorize tiene 768 dimensiones y no coincide con las 1024 de bge-m3. Recréalo con --dimensions=1024 --metric=cosine.",
         ),
@@ -89,7 +89,7 @@ describe("Worker entry", () => {
     });
 
     it("sigue respondiendo 500 si el reindex falla por otra cosa", async () => {
-      const spy = vi.spyOn(await import("../src/kb/reindex"), "reindexKb").mockRejectedValueOnce(
+      const spy = vi.spyOn(await import("../src/kb/reindex"), "reindexFixtures").mockRejectedValueOnce(
         new Error("network down"),
       );
       const err = vi.spyOn(console, "error").mockImplementation(() => {});

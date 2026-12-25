@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { isPro } from "../config";
+import { calcomConfigured } from "../integrations/calcom";
 import { searchKbTool } from "./searchKb";
 import { handoffHumanTool } from "./handoffHuman";
 import { pauseBotTool } from "./pauseBot";
@@ -24,8 +25,12 @@ export function buildTools(ctx: ToolContext) {
     pauseBot: pauseBotTool(ctx.env, ctx.getConversationId),
     snoozeUser: snoozeUserTool(ctx.env, ctx.getConversationId),
     captureLead: captureLeadTool(ctx.env, ctx.getConversationId),
-    scheduleAppointment: scheduleAppointmentTool(ctx.env, ctx.getConversationId),
   };
+  // Solo con Cal.com conectado: su esquema pide correo y, sin agenda, el bot se
+  // lo pedía al cliente para nada.
+  if (calcomConfigured(ctx.env)) {
+    tools.scheduleAppointment = scheduleAppointmentTool(ctx.env, ctx.getConversationId);
+  }
 
   // Pro tier additions
   if (isPro(ctx.env)) {
