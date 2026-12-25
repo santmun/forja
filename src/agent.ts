@@ -3,7 +3,7 @@ import type { SystemModelMessage } from "ai";
 import type { Env } from "./env";
 import { Db } from "./db/client";
 import { ConversationsRepo } from "./db/conversations";
-import { MessagesRepo, usableHistory } from "./db/messages";
+import { paraElModelo, MessagesRepo, usableHistory } from "./db/messages";
 import { isPro } from "./config";
 import { resolveAgentConfig } from "./settings-loader";
 import { buildTools } from "./tools";
@@ -393,14 +393,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     if (!guardado || !leido) {
       history.push({ role: "user", content: combined } as (typeof history)[number]);
     }
-    const aiMessages: any[] = history.slice(0, -1).map((m) => ({
-      role: (m.role === "tool"
-        ? "user"
-        : m.role === "owner"
-          ? "assistant"
-          : m.role) as "user" | "assistant",
-      content: m.content,
-    }));
+    const aiMessages: any[] = history.slice(0, -1).map(paraElModelo);
     // Build the LAST user message multimodal-aware: if it carries an
     // [IMAGE_URL: ...] marker AND we're on the Pro tier, attach the image.
     const lastUserMsg = history[history.length - 1];

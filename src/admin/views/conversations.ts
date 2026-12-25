@@ -18,6 +18,7 @@ import { SENTIMENT_BADGE } from "./insights";
 import { costOfUsage, type ModelId } from "../../pricing";
 import { channelLabel } from "../../channels/labels";
 import { layout } from "./layout";
+import { esNotaInterna, sinMarcaNota } from "../../db/messages";
 import { fmtDateTime } from "../format";
 import { visibleText } from "../../media/inbound";
 import { WINDOW_MS, serviceWindowFrom, windowFor, windowHoursLabel, type ServiceWindow } from "../../segments";
@@ -393,9 +394,19 @@ export async function renderThreadLive(
       if (m.role === "user") {
         return `
         <div style="display:flex;flex-direction:column;align-items:flex-start;gap:4px;max-width:78%">
-          <div style="background:var(--panel2);border:1px solid var(--line);padding:9px 13px;font-size:12.5px;line-height:1.5;white-space:pre-wrap;color:var(--cream)">${escapeHtml(visibleText(m.content))}</div>
+          <div style="background:var(--panel2);border:1px solid var(--line);padding:9px 13px;font-size:12.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--cream)">${escapeHtml(visibleText(m.content))}</div>
           <span style="font-size:9.5px;color:var(--dim)">${time}</span>
         </div>`;
+      }
+
+      // Una nota interna no salió por ningún canal: no puede parecer un mensaje enviado.
+      if (m.role === "owner" && esNotaInterna(m.content)) {
+        return `
+      <div style="align-self:center;max-width:78%;text-align:center;padding:2px 0">
+        <div style="font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)">📝 Nota para el bot · la persona no la vio</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:3px;white-space:pre-wrap">${escapeHtml(sinMarcaNota(m.content))}</div>
+        <div style="font-size:9.5px;color:var(--dim);margin-top:2px">${time}</div>
+      </div>`;
       }
 
       const isOwner = m.role === "owner";
@@ -414,7 +425,7 @@ export async function renderThreadLive(
       return `
       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-width:78%;margin-left:auto">
         ${chips}
-        ${m.content.trim() ? `<div style="${bubbleBg};padding:9px 13px;font-size:12.5px;line-height:1.5;white-space:pre-wrap;color:var(--cream)">${escapeHtml(visibleText(m.content))}</div>` : ""}
+        ${m.content.trim() ? `<div style="${bubbleBg};padding:9px 13px;font-size:12.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--cream)">${escapeHtml(visibleText(m.content))}</div>` : ""}
         <span style="font-size:9.5px;color:var(--dim)">${meta}${receiptHtml}</span>
       </div>`;
     })
@@ -509,7 +520,7 @@ export function renderSuggestionBox(text: string): string {
   <div style="border:1px solid var(--accent-2);background:rgba(245,166,35,.08);padding:10px 12px;font-size:12.5px;display:flex;align-items:flex-start;gap:10px">
     <div style="flex:1">
       <div style="font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent-2);margin-bottom:3px">✦ Sugerencia del co-pilot</div>
-      <div class="sugg-text" style="white-space:pre-wrap;color:var(--cream)">${escapeHtml(text)}</div>
+      <div class="sugg-text" style="white-space:pre-wrap;overflow-wrap:anywhere;color:var(--cream)">${escapeHtml(text)}</div>
     </div>
     <button type="button"
             onclick="document.getElementById('reply-text').value=this.parentElement.querySelector('.sugg-text').textContent;document.getElementById('suggestion-box').innerHTML=''"

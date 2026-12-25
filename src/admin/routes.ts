@@ -55,7 +55,7 @@ import { Db } from "../db/client";
 import { LeadsRepo, type Lead } from "../db/leads";
 import { TicketsRepo } from "../db/tickets";
 import { ConversationsRepo } from "../db/conversations";
-import { MessagesRepo, usableHistory } from "../db/messages";
+import { MARCA_NOTA, MessagesRepo, paraElModelo, usableHistory } from "../db/messages";
 import { SettingsRepo, SETTING_KEYS, type SettingKey } from "../db/settings";
 import { CONTROLS, levelToValue } from "./control-levels";
 import { systemPromptFromEnv } from "../system-prompt";
@@ -693,7 +693,7 @@ adminApp.post("/conversations/:id/resume", async (c) => {
   const summary = String(form?.get("summary") ?? "").trim();
   if (summary) {
     const msgs = new MessagesRepo(new Db(c.env.DB));
-    await msgs.append(id, "owner", summary);
+    await msgs.append(id, "owner", `${MARCA_NOTA} ${summary}`);
   }
   if (c.req.header("HX-Request") && !summary) return c.body(null, 204);
   return c.redirect(`/admin/conversations?c=${encodeURIComponent(id)}`);
@@ -720,12 +720,7 @@ adminApp.post("/conversations/:id/suggest", async (c) => {
   const msgs = new MessagesRepo(new Db(c.env.DB));
   const history = usableHistory(await msgs.lastN(c.req.param("id"), 20));
   const { model } = createModel(c.env, "fast", await loadLlmOverrides(c.env));
-  const aiMessages = history.map((m) => ({
-    role: (m.role === "tool" ? "user" : m.role === "owner" ? "assistant" : m.role) as
-      | "user"
-      | "assistant",
-    content: m.content,
-  }));
+  const aiMessages = history.map(paraElModelo);
   aiMessages.push({
     role: "user",
     content:

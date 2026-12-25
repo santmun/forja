@@ -38,6 +38,29 @@ export function usableHistory<T extends { content?: string | null }>(rows: T[]):
   return rows.filter((m) => hasMessageText(m.content));
 }
 
+/**
+ * NOTAS INTERNAS — lo que el equipo le cuenta AL BOT y el cliente nunca ve. Se
+ * guardan como mensaje del dueño con esta marca, para no confundirlas con algo
+ * que sí se envió. Las notas viejas (sin marca) se siguen viendo como antes.
+ */
+export const MARCA_NOTA = "[[NOTA]]";
+
+export function esNotaInterna(contenido: string): boolean {
+  return contenido.startsWith(MARCA_NOTA);
+}
+
+export function sinMarcaNota(contenido: string): string {
+  return esNotaInterna(contenido) ? contenido.slice(MARCA_NOTA.length).trim() : contenido;
+}
+
+/** Un mensaje guardado, como lo lee el modelo. Una nota interna no es algo que el bot dijo. */
+export function paraElModelo(m: { role: string; content: string }): { role: "user" | "assistant"; content: string } {
+  if (m.role === "owner" && esNotaInterna(m.content)) {
+    return { role: "user", content: `(Nota interna del equipo. El cliente NO vio esto: ${sinMarcaNota(m.content)})` };
+  }
+  return { role: m.role === "owner" || m.role === "assistant" ? "assistant" : "user", content: m.content };
+}
+
 export class MessagesRepo {
   constructor(private readonly db: Db) {}
 

@@ -93,5 +93,5 @@ export async function imageTurn(text: string, imageUrl: string): Promise<ModelMe
  * cliente: el panel cargaría cualquier dirección que él pusiera.
  */
 export function visibleText(content: string): string {
-  return content.replace(IMAGE_NO_CAPTION, "").replace(/\s*\[IMAGE_URL: ?[^\]]*\]/g, "\n📷 Foto").trim();
+  return content.replace(/^\[\[NOTA\]\]\s*/, "📝 ").replace(IMAGE_NO_CAPTION, "").replace(/\s*\[IMAGE_URL: ?[^\]]*\]/g, "\n📷 Foto").trim();
 }
