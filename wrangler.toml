@@ -36,6 +36,7 @@ BUSINESS_NAME = "{{BUSINESS_NAME}}"
 BOT_LANGUAGE = "{{BOT_LANGUAGE}}"
 BOT_TIER = "{{BOT_TIER}}"  # 'free' | 'pro'
 BUFFER_SECONDS = "15"
+# BOT_TIMEZONE = "America/Mexico_City"   # zona horaria del negocio, ej. "America/Bogota". Se usa para "mañana", "el lunes" y las horas del panel
 DASHBOARD_BASE_URL = "https://horizontes-bot-{{BOT_SLUG}}.workers.dev"
 
 # Optional egress (ticket 7E5F40): Worker→Anthropic/Zernio 400 vacío.

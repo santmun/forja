@@ -69,6 +69,10 @@ En el producto (Messenger → Configuración de webhooks, o Instagram → Webhoo
    - Instagram: `messages` (y `comments` si van a usar el embudo de comentarios).
 5. **Suscribe la Página al webhook** (Messenger → "Add subscriptions" sobre la
    Página del negocio).
+6. **Publica la app** (modo *Live*). Mientras está en desarrollo, Instagram solo
+   entrega mensajes de cuentas con un rol en la app: parece que "el bot no
+   contesta" a clientes reales. Para escribirle a cualquiera, Meta también pide
+   aprobar el permiso de mensajes en App Review.
 
 ## Paso 5 — Token de acceso
 ### Camino Página (Messenger + IG vinculado)

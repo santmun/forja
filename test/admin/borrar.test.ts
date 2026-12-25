@@ -20,7 +20,7 @@ describe("borrar una conversación", () => {
     await msgs.append(b.id, "user", "hola");
     await db.run("INSERT INTO keyword_hits (keyword, conversation_id, phase, created_at) VALUES ('info', ?, 'x', 1)", [a.id]);
     await db.run("INSERT INTO message_deliveries (wamid, conversation_id, status, status_at, updated_at) VALUES ('w1', ?, 'sent', 1, 1)", [a.id]);
-    const lead = await new LeadsRepo(db).create({ conversationId: a.id, name: "Ana", contact: "555" } as any);
+    const lead = await new LeadsRepo(db).create({ conversationId: a.id, channelUserId: "1", name: "Ana", contact: "555", intent: "compra", notes: "" } as any);
 
     await convs.delete(a.id);
 

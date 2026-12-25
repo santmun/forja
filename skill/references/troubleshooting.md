@@ -61,6 +61,8 @@ bindings creados. Si falta algo, se detiene y te dice qué.
 | Error | Causa | Cómo arreglarlo |
 |---|---|---|
 | `Authentication error` al desplegar | wrangler perdió la sesión | corre `pnpm wrangler login` otra vez |
+| `wrangler deploy` termina con `code: 10063` (o "you need a workers.dev subdomain") | la cuenta de Cloudflare es nueva y no tiene su dirección `workers.dev` | entra a dash.cloudflare.com → **Workers & Pages** una vez: ahí se crea sola. Vuelve a desplegar |
+| `The engine "node" is incompatible` o Wrangler pide otra versión de Node | Wrangler necesita Node 22.19 o superior | instala la versión LTS desde nodejs.org, abre una terminal nueva y corre `pnpm install` |
 | deploy-check: `Missing secret ANTHROPIC_API_KEY` | falta la llave de Claude (obligatoria) | `pnpm wrangler secret put ANTHROPIC_API_KEY` |
 | deploy-check: `Missing secret DASHBOARD_PASSWORD` | falta la contraseña del dashboard (obligatoria en Pro) | `pnpm wrangler secret put DASHBOARD_PASSWORD` |
 | deploy-check: `Missing binding DB / KB / CATALOG` | la base de datos, el índice o el bucket no existen | crea el faltante: `wrangler d1 create horizontes_bot_db`, `wrangler vectorize create horizontes_bot_kb --dimensions=1024 --metric=cosine`, o `wrangler r2 bucket create <nombre>` y verifica el binding en `wrangler.toml` |

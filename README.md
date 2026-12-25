@@ -64,7 +64,7 @@ pnpm db:apply:remote
 pnpm run deploy
 ```
 
-Tu panel queda en `https://<tu-worker>.workers.dev/admin`.
+Necesitas Node 22.19 o superior. Tu panel queda en `https://<tu-worker>.workers.dev/admin`.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/santmun/forja)
 

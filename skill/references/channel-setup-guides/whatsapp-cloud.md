@@ -114,6 +114,13 @@ Para configurarlo en Meta:
 3. En **Verify token** pega **exactamente** el mismo Verify Token del Paso 5.
 4. Dale **Verify and save**. Si el bot ya está desplegado con ese token, Meta confirma el apretón de manos y guarda.
 5. Ahora, en **Webhook fields**, busca la fila **`messages`** y dale **Subscribe**. (Sin suscribir `messages`, Meta no te manda los mensajes entrantes.)
+6. **Conecta tu cuenta de WhatsApp (WABA) con la app.** Si el webhook quedó verificado pero no llega ningún mensaje, casi siempre falta esto. Con el Access Token y el **WhatsApp Business Account ID** (sale en API Setup) en variables de tu terminal, no en el chat:
+
+   ```bash
+   curl -X POST "https://graph.facebook.com/v21.0/$WABA_ID/subscribed_apps" -H "Authorization: Bearer $WHATSAPP_ACCESS_TOKEN"
+   ```
+
+   Debe responder `{"success":true}`.
 
 ## Paso 9 — Prueba
 
