@@ -116,10 +116,29 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     // la conversación descansa 1 hora, sin respuesta y sin gastar LLM.
     if (payload.text && !payload.audioUrl && !payload.imageUrl) {
       try {
-        const { isRepeatSpam, SPAM_SNOOZE_MS, isOverDailyCap, DAILY_CAP_SNOOZE_MS, DAILY_CAP_MESSAGE } =
+        const { isRepeatSpam, SPAM_SNOOZE_MS, isOverDailyCap, DAILY_CAP_SNOOZE_MS, DAILY_CAP_MESSAGE, REPEAT_PAUSE_MESSAGE } =
           await import("./spam");
         if (await isRepeatSpam(db, conv.id, payload.text)) {
           await convs.setPausedUntil(conv.id, Date.now() + SPAM_SNOOZE_MS);
+          await this.recordWithoutReplying(db, conv.id, processedText);
+          // Quien repite casi nunca es un bot: es alguien con prisa que cree que
+          // no lo leyeron. Se le avisa y queda un ticket para que alguien lo tome.
+          try {
+            const channel = payload.channel as ChannelId;
+            await new MessagesRepo(db).append(conv.id, "assistant", REPEAT_PAUSE_MESSAGE);
+            await pickAdapter(channel).sendReply(
+              { channel, channelUserId: payload.channelUserId, chunks: [REPEAT_PAUSE_MESSAGE] },
+              this.env,
+            );
+            const { handoffHumanTool } = await import("./tools/handoffHuman");
+            await (handoffHumanTool(this.env, () => conv.id) as any).execute({
+              reason: "mensajes repetidos",
+              summary: `Mandó varias veces "${payload.text.slice(0, 120)}" y el bot quedó en pausa 1 hora. Puede ser alguien con prisa: contéstale tú si hace falta.`,
+              category: "other",
+            });
+          } catch (e) {
+            console.warn("[spam-guard] aviso o ticket falló:", e);
+          }
           console.warn(`[spam-guard] conv ${conv.id} en cooldown 1h (mensaje repetido)`);
           return { acknowledged: true };
         }
@@ -128,6 +147,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         // isPaused antes de llegar aquí).
         if (await isOverDailyCap(db, conv.id)) {
           await convs.setPausedUntil(conv.id, Date.now() + DAILY_CAP_SNOOZE_MS);
+          await this.recordWithoutReplying(db, conv.id, processedText);
           await new MessagesRepo(db).append(conv.id, "assistant", DAILY_CAP_MESSAGE);
           const channel = payload.channel as ChannelId;
           await pickAdapter(channel).sendReply(
@@ -257,6 +277,8 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     if (!text.trim()) return;
     try {
       await new MessagesRepo(db).append(conversationId, "user", text);
+      // Sin esto la conversación no sube en la bandeja y nadie ve que escribió.
+      await new ConversationsRepo(db).touchLastMessage(conversationId);
     } catch (e) {
       console.error("[ingest] could not record the message while paused:", e);
     }
@@ -329,6 +351,19 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     }
   }
 
+  /** Guarda el mensaje del cliente; si D1 tropieza, un segundo intento. */
+  private async guardarDelCliente(msgs: MessagesRepo, convId: string, text: string): Promise<string | null> {
+    for (let intento = 1; ; intento++) {
+      try {
+        return await msgs.append(convId, "user", text);
+      } catch (e) {
+        console.error(`[SupportAgent] no se guardó el mensaje del cliente (intento ${intento}):`, e);
+        if (intento === 2) return null;
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    }
+  }
+
   private async runBufferedTurnInner(combined: string): Promise<void> {
     const db = new Db(this.env.DB);
     const msgs = new MessagesRepo(db);
@@ -340,8 +375,8 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     }
 
     // Persist user message
-    await msgs.append(convId, "user", combined);
-    await convs.touchLastMessage(convId);
+    const guardado = (await this.guardarDelCliente(msgs, convId, combined)) !== null;
+    await convs.touchLastMessage(convId).catch((e) => console.warn("[SupportAgent] touchLastMessage:", e));
 
     // Alguien tomó el control mientras el mensaje esperaba en el buffer: queda
     // registrado para el humano y el bot no se mete.
@@ -349,7 +384,15 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
 
     // Load history (last 20). Skip blank rows: a prior tool-only turn may have
     // persisted role=assistant content="" and Anthropic rejects empty blocks.
-    const history = usableHistory(await msgs.lastN(convId, 20));
+    // Si D1 falla aquí, se contesta sin memoria: es mejor que dejarlo en visto.
+    const leido = await msgs.lastN(convId, 20).catch((e) => {
+      console.error("[SupportAgent] no se pudo leer el historial:", e);
+      return null;
+    });
+    const history = usableHistory(leido ?? []);
+    if (!guardado || !leido) {
+      history.push({ role: "user", content: combined } as (typeof history)[number]);
+    }
     const aiMessages: any[] = history.slice(0, -1).map((m) => ({
       role: (m.role === "tool"
         ? "user"
@@ -602,13 +645,14 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     // su costo y sus chips en el panel. lastN() lo salta, así que no vuelve al
     // modelo como bloque vacío.
     const replyText = stripMarkdown(assistantText).trim();
+    // Si no se puede guardar, la respuesta sale igual: ya está pagada y el cliente espera.
     await msgs.append(convId, "assistant", replyText, {
       modelUsed: usedModelId,
       inputTokens,
       outputTokens,
       cachedInputTokens: cachedTokens,
       toolCalls: toolCallsMade.length > 0 ? toolCallsMade : undefined,
-    });
+    }).catch((e) => console.error("[SupportAgent] no se guardó la respuesta:", e));
 
     // Update state for next turn
     this.setState({

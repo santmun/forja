@@ -44,6 +44,9 @@ vi.mock("../src/tools/handoffHuman", async (importOriginal) => ({
 import { SupportAgent } from "../src/agent";
 import { ConversationsRepo } from "../src/db/conversations";
 import { MessagesRepo } from "../src/db/messages";
+import { Db } from "../src/db/client";
+import { REPEAT_PAUSE_MESSAGE } from "../src/spam";
+import { createTestMiniflare } from "./helpers/miniflareSetup";
 import { SettingsRepo } from "../src/db/settings";
 import * as senderMod from "../src/replies/sender";
 import { LLM_FAILURE_REPLIES } from "../src/failureReply";
@@ -108,6 +111,28 @@ describe("el bot no deja al cliente en seco cuando la IA falla", () => {
     streamTextMock.mockReset();
     generateTextMock.mockReset();
     notifyOwnerMock.mockClear();
+  });
+
+  it("si D1 falla al guardar, reintenta una vez y contesta igual", async () => {
+    const agent = makeAgent();
+    const sendReply = stubTurn("hola");
+    const append = vi.spyOn(MessagesRepo.prototype, "append");
+    append.mockRejectedValueOnce(new Error("D1_ERROR"));
+    streamTextMock.mockImplementation(() => okResult("¡Hola! ¿En qué te ayudo?"));
+    await agent.runBufferedTurn("hola");
+    expect(append.mock.calls.filter((c) => c[1] === "user")).toHaveLength(2);
+    expect(sentText(sendReply)).toContain("¿En qué te ayudo?");
+  });
+
+  it("si no se puede guardar ni leer el historial, el cliente recibe respuesta", async () => {
+    const agent = makeAgent();
+    const sendReply = stubTurn("");
+    vi.spyOn(MessagesRepo.prototype, "append").mockRejectedValue(new Error("D1_ERROR"));
+    vi.spyOn(MessagesRepo.prototype, "lastN").mockRejectedValue(new Error("D1_ERROR"));
+    streamTextMock.mockImplementation(() => okResult("Abrimos a las 9."));
+    await agent.runBufferedTurn("¿a qué hora abren?");
+    expect(JSON.stringify(streamTextMock.mock.calls[0]![0].messages.at(-1))).toContain("¿a qué hora abren?");
+    expect(sentText(sendReply)).toContain("Abrimos a las 9.");
   });
 
   it("foto que ningún modelo pudo abrir → sigue la conversación con puro texto", async () => {
@@ -238,4 +263,28 @@ describe("el bot no deja al cliente en seco cuando la IA falla", () => {
     expect(pausar).not.toHaveBeenCalled();
     expect(agent.state.pendingMessages).toHaveLength(1);
   });
+});
+
+describe("cliente que repite el mismo mensaje", () => {
+  it("se le avisa, su mensaje queda en el panel y se abre un ticket", async () => {
+    vi.restoreAllMocks();
+    const d1 = (await (await createTestMiniflare()).getD1Database("DB")) as any;
+    const db = new Db(d1);
+    const conv = await new ConversationsRepo(db).getOrCreate("telegram", "u-prisa");
+    const msgs = new MessagesRepo(db);
+    await msgs.append(conv.id, "user", "necesito una cita hoy");
+    await msgs.append(conv.id, "user", "necesito una cita hoy");
+    const sendReply = vi.fn(async () => {});
+    vi.spyOn(senderMod, "pickAdapter").mockReturnValue({ sendReply } as any);
+
+    const agent = makeAgent();
+    agent.env.DB = d1;
+    await agent.ingest({ channel: "telegram", channelUserId: "u-prisa", text: "necesito una cita hoy" });
+
+    expect(sentText(sendReply)).toBe(REPEAT_PAUSE_MESSAGE);
+    const deCliente = await db.all("SELECT id FROM messages WHERE conversation_id = ? AND role = 'user'", [conv.id]);
+    expect(deCliente).toHaveLength(3);
+    expect(await db.all("SELECT id FROM tickets WHERE conversation_id = ?", [conv.id])).toHaveLength(1);
+    expect(await new ConversationsRepo(db).isPaused(conv.id)).toBe(true);
+  }, 20_000);
 });

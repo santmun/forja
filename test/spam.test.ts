@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { createTestMiniflare } from "./helpers/miniflareSetup";
 import { Db } from "../src/db/client";
 import { ConversationsRepo } from "../src/db/conversations";
-import { normalizeForSpam, isRepeatSpam, isOverDailyCap, DAILY_TURN_CAP, DAILY_CAP_MESSAGE } from "../src/spam";
+import { SPAM_WINDOW_MS, looksLikeKeyword, normalizeForSpam, isRepeatSpam, isOverDailyCap, DAILY_TURN_CAP, DAILY_CAP_MESSAGE } from "../src/spam";
 
 let db: Db;
 let convId: string;
@@ -30,30 +30,55 @@ describe("normalizeForSpam", () => {
 });
 
 describe("isRepeatSpam", () => {
+  // Los mensajes previos se insertan DENTRO de la ventana de 10 min (segundos
+  // antes de NOW), como una ráfaga real.
+  const NOW = 1_800_000_000_000;
+
   it("mismo mensaje por 3ª vez entre los últimos 5 → spam", async () => {
-    await addUserMsg("compra mi curso ya", 1000);
-    await addUserMsg("hola", 2000);
-    await addUserMsg("COMPRA MI CURSO YA", 3000);
-    expect(await isRepeatSpam(db, convId, "compra mi curso ya!")).toBe(false); // "!" lo hace distinto
-    expect(await isRepeatSpam(db, convId, "Compra mi curso ya")).toBe(true);
+    await addUserMsg("compra mi curso ya", NOW - 3000);
+    await addUserMsg("hola", NOW - 2000);
+    await addUserMsg("COMPRA MI CURSO YA", NOW - 1000);
+    expect(await isRepeatSpam(db, convId, "compra mi curso ya!", NOW)).toBe(false); // "!" lo hace distinto
+    expect(await isRepeatSpam(db, convId, "Compra mi curso ya", NOW)).toBe(true);
   });
 
   it("una repetición aislada no es spam", async () => {
-    await addUserMsg("¿cuánto cuesta?", 1000);
-    expect(await isRepeatSpam(db, convId, "¿cuánto cuesta?")).toBe(false);
+    await addUserMsg("¿cuánto cuesta?", NOW - 1000);
+    expect(await isRepeatSpam(db, convId, "¿cuánto cuesta?", NOW)).toBe(false);
   });
 
   it("solo mira los últimos 5 mensajes", async () => {
-    await addUserMsg("promo", 1000);
-    await addUserMsg("promo", 2000);
-    for (let i = 0; i < 5; i++) await addUserMsg(`otro ${i}`, 3000 + i);
-    expect(await isRepeatSpam(db, convId, "promo")).toBe(false);
+    await addUserMsg("promo total", NOW - 9000);
+    await addUserMsg("promo total", NOW - 8000);
+    for (let i = 0; i < 5; i++) await addUserMsg(`otro mensaje ${i}`, NOW - 5000 + i);
+    expect(await isRepeatSpam(db, convId, "promo total", NOW)).toBe(false);
   });
 
   it("mensajes ultracortos no cuentan", async () => {
-    await addUserMsg("k", 1000);
-    await addUserMsg("k", 2000);
-    expect(await isRepeatSpam(db, convId, "k")).toBe(false);
+    await addUserMsg("k", NOW - 2000);
+    await addUserMsg("k", NOW - 1000);
+    expect(await isRepeatSpam(db, convId, "k", NOW)).toBe(false);
+  });
+
+  it("repeticiones FUERA de la ventana de 10 min no cuentan (lead que responde a varias historias)", async () => {
+    // Caso real 27-ago-2026: "Forja" el 28-jul, 17-ago y hoy → quedaba pausado.
+    await addUserMsg("mandame la info completa", NOW - 30 * 24 * 3600_000);
+    await addUserMsg("mandame la info completa", NOW - 10 * 24 * 3600_000);
+    expect(await isRepeatSpam(db, convId, "mandame la info completa", NOW)).toBe(false);
+    // Dentro de la ventana sí cuenta.
+    await addUserMsg("mandame la info completa", NOW - 60_000);
+    await addUserMsg("mandame la info completa", NOW - 30_000);
+    expect(await isRepeatSpam(db, convId, "mandame la info completa", NOW)).toBe(true);
+    expect(SPAM_WINDOW_MS).toBe(10 * 60_000);
+  });
+
+  it("una sola palabra (keyword de funnel: Forja/Info/Quiero) nunca es spam, ni en ráfaga", async () => {
+    await addUserMsg("Forja", NOW - 2000);
+    await addUserMsg("FORJA", NOW - 1000);
+    expect(await isRepeatSpam(db, convId, "forja", NOW)).toBe(false);
+    expect(looksLikeKeyword(normalizeForSpam("  MASTERCLASS "))).toBe(true);
+    expect(looksLikeKeyword(normalizeForSpam("compra mi curso"))).toBe(false);
+    expect(looksLikeKeyword("a".repeat(21))).toBe(false);
   });
 });
 
