@@ -296,7 +296,7 @@ export async function renderOverview(env: Env): Promise<string> {
             <span class="text-[11px] tracking-[.05em]">COSTO DEL MES</span>
           </div>
           <div class="glow font-display font-bold text-[38px] leading-none mt-3">$${totalCost.toFixed(2)}</div>
-          <div class="text-[11px] text-dim mt-2">${monthMsgs} mensajes · Claude · 30 días</div>
+          <div class="text-[11px] text-dim mt-2">${monthMsgs} mensajes · 30 días</div>
         </div>
       </section>
 

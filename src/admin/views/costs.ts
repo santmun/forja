@@ -118,7 +118,7 @@ export async function renderCosts(env: Env, saved = false): Promise<string> {
         <div class="text-[10px] text-dim mt-1">IA + Twilio</div>
       </div>
       <div class="card bg-panel border border-line p-5">
-        <div class="text-muted text-[11px]">🧠 IA (Claude)</div>
+        <div class="text-muted text-[11px]">🧠 IA</div>
         <div class="font-display font-bold text-[24px] mt-1.5 leading-none">${money(iaMonth)}</div>
         <div class="text-[10px] text-dim mt-1">hoy ${money4(iaToday)}</div>
       </div>

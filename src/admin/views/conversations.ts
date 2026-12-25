@@ -403,7 +403,7 @@ export async function renderThreadLive(
       return `
       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-width:78%;margin-left:auto">
         ${chips}
-        <div style="${bubbleBg};padding:9px 13px;font-size:12.5px;line-height:1.5;white-space:pre-wrap;color:var(--cream)">${escapeHtml(visibleText(m.content))}</div>
+        ${m.content.trim() ? `<div style="${bubbleBg};padding:9px 13px;font-size:12.5px;line-height:1.5;white-space:pre-wrap;color:var(--cream)">${escapeHtml(visibleText(m.content))}</div>` : ""}
         <span style="font-size:9.5px;color:var(--dim)">${meta}${receiptHtml}</span>
       </div>`;
     })

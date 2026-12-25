@@ -577,7 +577,7 @@ export async function renderNodeModal(env: Env, nodeId: string, saved = false): 
           <label for="system_prompt_override" class="text-[12.5px] font-medium text-cream">Prompt del agente</label>
           <span class="text-[9.5px] tracking-[.05em]" style="color:${hasOverride ? "var(--accent-2)" : "var(--info)"};border:1px solid ${hasOverride ? "var(--accent-2)" : "var(--info)"};padding:1px 7px">${hasOverride ? "✍ manual" : "⚙ automático"}</span>
         </div>
-        <p class="text-[11px] mb-2 leading-relaxed" style="color:var(--dim)">Este es el prompt efectivo — exactamente lo que Claude recibe. ${hasOverride
+        <p class="text-[11px] mb-2 leading-relaxed" style="color:var(--dim)">Este es el prompt efectivo — exactamente lo que recibe la IA. ${hasOverride
           ? "Estás en modo manual: el texto de abajo se usa tal cual."
           : "Se genera solo con la información del negocio. Si lo editas y guardas, se congela como prompt manual y deja de actualizarse automáticamente."}</p>
         <textarea id="system_prompt_override" name="system_prompt_override" rows="14" required
