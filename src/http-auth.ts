@@ -62,3 +62,19 @@ export function manychatWebhookAllowed(req: Request, env: Env): boolean {
   const received = req.headers.get(MANYCHAT_SECRET_HEADER)?.trim() ?? "";
   return tokensMatch(received, expected);
 }
+
+/**
+ * Telegram no firma sus webhooks: repite en un header el `secret_token` que se
+ * registró con setWebhook. Sin esa revisión, cualquiera que conozca la URL
+ * puede escribirle al bot haciéndose pasar por otro usuario.
+ *
+ * Igual que ManyChat: si el secret nunca se configuró, deja pasar (los bots que
+ * ya funcionan no lo tienen registrado en Telegram y dejarían de recibir).
+ */
+export function telegramWebhookAllowed(req: Request, env: Env): boolean {
+  const configured = env.TELEGRAM_WEBHOOK_SECRET;
+  if (configured === undefined) return true;
+  const expected = configured.trim();
+  if (!expected) return false;
+  return tokensMatch(req.headers.get("X-Telegram-Bot-Api-Secret-Token")?.trim() ?? "", expected);
+}

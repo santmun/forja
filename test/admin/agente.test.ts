@@ -39,6 +39,8 @@ beforeEach(async () => {
     BOT_TIER: "pro",
     BUFFER_SECONDS: "8",
     DASHBOARD_PASSWORD: PASSWORD,
+    CALCOM_API_KEY: "cal_x",
+    CALCOM_EVENT_TYPE_ID: "1",
   } as unknown as Env;
   settings = new SettingsRepo(new Db(d1));
 });

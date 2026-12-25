@@ -57,6 +57,10 @@ function channelStatuses(env: Env): ChannelStatus[] {
       ok: telegramMissing.length === 0,
       missing: telegramMissing,
       webhookPath: "/webhooks/telegram",
+      securityNote:
+        telegramMissing.length === 0 && !has(env.TELEGRAM_WEBHOOK_SECRET)
+          ? "Sin TELEGRAM_WEBHOOK_SECRET: cualquiera que conozca la URL puede escribirle al bot. Pídele a tu agente que lo active (Paso 3 de la guía de Telegram)."
+          : undefined,
       howTo: "Crea el bot con @BotFather, guarda el token como secret y registra el webhook.",
     },
     {

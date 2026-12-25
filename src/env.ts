@@ -49,11 +49,13 @@ export interface Env {
   OPENAI_API_KEY?: string;  // alternative LLM provider (see LLM_PROVIDER)
   RESEND_API_KEY?: string;
   TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_WEBHOOK_SECRET?: string;  // el mismo valor que se pasa como secret_token en setWebhook; sin él no se valida quién llama
   MANYCHAT_API_KEY?: string;
   MANYCHAT_WEBHOOK_SECRET?: string;  // shared secret expected in the X-Api-Key header on /webhooks/manychat; unset = guard off
   MANYCHAT_CONTENT_TYPE?: "instagram" | "whatsapp" | "telegram" | "messenger"; // ManyChat channel for sendContent; defaults to "instagram"
   TWILIO_ACCOUNT_SID?: string;
   TWILIO_AUTH_TOKEN?: string;
+  TWILIO_VALIDATE_SIGNATURE?: string;  // "off" = no revisar la firma (solo si un proxy cambia la URL del webhook)
   TWILIO_WA_FROM?: string;
   TWILIO_HANDOFF_CONTENT_SID?: string;  // approved WhatsApp template for owner handoff DM
   // Meta oficial (Facebook Messenger + Instagram DMs, sin ManyChat).
@@ -81,10 +83,11 @@ export interface Env {
 
   // ── Cal.com (agenda real para scheduleAppointment) ───────────────────────
   // Con estas vars, el bot consulta disponibilidad real y reserva en Cal.com.
-  // Sin ellas, scheduleAppointment solo registra la cita para que el dueño la confirme.
+  // Sin ellas, el bot no ofrece scheduleAppointment.
   CALCOM_API_KEY?: string;                 // secret: API key de Cal.com (cal_...)
   CALCOM_EVENT_TYPE_ID?: string;           // event type por defecto (numérico, como string)
   CALCOM_EVENT_TYPES?: string;             // opcional: JSON {"corte":123,"barba":456} servicio→eventTypeId
+  BOT_TIMEZONE?: string;                   // zona del negocio cuando no usa Cal.com (fechas del bot y del panel)
   CALCOM_TIMEZONE?: string;                // zona horaria (default America/Mexico_City)
   GOOGLE_SERVICE_ACCOUNT_JSON?: string;  // base64-encoded JSON
   OWNER_EMAIL: string;  // for handoff notifications (email)

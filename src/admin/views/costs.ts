@@ -4,6 +4,8 @@
 //  • Twilio (WhatsApp + renta de números): REAL, jalado de la Usage Records API
 //    de Twilio (la factura de la cuenta), no un estimado.
 import type { Env } from "../../env";
+import { panelTimeZone, tzOffsetSeconds } from "../format";
+import { todayInTz } from "../../time/resolveDate";
 import { Db } from "../../db/client";
 import { layout } from "./layout";
 import { costOfUsage, type ModelId } from "../../pricing";
@@ -24,7 +26,8 @@ function esc(s: string): string {
 export async function renderCosts(env: Env, saved = false): Promise<string> {
   const db = new Db(env.DB);
   const thirtyDays = Date.now() - 30 * 86_400_000;
-  const todayStr = new Date().toISOString().slice(0, 10); // YYYY-MM-DD (UTC)
+  const tz = tzOffsetSeconds(env);
+  const todayStr = todayInTz(panelTimeZone(env));
 
   // --- IA: tokens por (día, modelo) en los últimos 30 días -------------------
   const rows = await db.all<{
@@ -35,7 +38,7 @@ export async function renderCosts(env: Env, saved = false): Promise<string> {
     cached: number;
     msgs: number;
   }>(
-    `SELECT date(created_at / 1000, 'unixepoch') as day, model_used,
+    `SELECT date(created_at / 1000 + ${tz}, 'unixepoch') as day, model_used,
             SUM(COALESCE(input_tokens, 0)) as input,
             SUM(COALESCE(output_tokens, 0)) as output,
             SUM(COALESCE(cached_input_tokens, 0)) as cached,
@@ -115,7 +118,7 @@ export async function renderCosts(env: Env, saved = false): Promise<string> {
         <div class="text-[10px] text-dim mt-1">IA + Twilio</div>
       </div>
       <div class="card bg-panel border border-line p-5">
-        <div class="text-muted text-[11px]">🧠 IA (Claude)</div>
+        <div class="text-muted text-[11px]">🧠 IA</div>
         <div class="font-display font-bold text-[24px] mt-1.5 leading-none">${money(iaMonth)}</div>
         <div class="text-[10px] text-dim mt-1">hoy ${money4(iaToday)}</div>
       </div>

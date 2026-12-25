@@ -20,6 +20,16 @@ export function handoffHumanTool(env: Env, getConversationId: () => string | nul
       const convId = getConversationId();
       const db = new Db(env.DB);
       const tickets = new TicketsRepo(db);
+      // El cliente que insiste no abre otro ticket ni le manda otro aviso al
+      // dueño: lo nuevo se suma al que sigue abierto.
+      if (convId) {
+        const open = await tickets.findOpenByConversation(convId).catch(() => null);
+        if (open) {
+          await tickets.appendSummary(open, `[${reason}] ${summary}`);
+          await new ConversationsRepo(db).setOpenTicket(convId, open.id);
+          return { ticketId: open.id };
+        }
+      }
       const ticketId = await tickets.create({
         conversationId: convId,
         category,

@@ -57,15 +57,14 @@ Aquí le dices a ManyChat: "cuando llegue un mensaje, pregúntale a mi bot qué 
    - **Método (Method):** `POST`
    - **URL:** `<worker-url>/webhooks/manychat`
      (la URL de tu Worker la ves cuando corres `pnpm run deploy`, algo como `https://horizontes-bot.TU-CUENTA.workers.dev`)
-4. En el **Body** (cuerpo), pega este JSON:
-   ```json
-   {
-     "subscriber_id": "{{user_id}}",
-     "text": "{{last_input_text}}",
-     "first_name": "{{first_name}}"
-   }
-   ```
-   > Los `{{...}}` son etiquetas de ManyChat: las rellena solas con el ID del cliente, su mensaje y su nombre.
+4. En el **Body** (cuerpo), borra lo que haya y usa el botón **Add Full Contact Data**
+   (Agregar datos completos del contacto). No escribas el JSON a mano.
+   > ¿Por qué? Si escribes `"{{last_input_text}}"` a mano y el cliente manda un mensaje en
+   > **dos renglones** (o con comillas), el JSON queda roto y ManyChat **no manda nada**: el
+   > mensaje se pierde sin ningún aviso. *Full Contact Data* ya viene bien armado y trae los
+   > campos que el bot lee (`id`, `last_input_text`, `first_name`).
+   >
+   > Pruébalo con un mensaje de dos renglones antes de darlo por conectado.
 5. Agrega un **header** (encabezado):
    - Nombre: `X-Api-Key`
    - Valor: tu `MANYCHAT_API_KEY` (la misma llave del Paso 1)
@@ -81,17 +80,22 @@ Aquí le dices a ManyChat: "cuando llegue un mensaje, pregúntale a mi bot qué 
    > Mientras `MANYCHAT_WEBHOOK_SECRET` no exista, el bot acepta todo — igual que
    > siempre — así que no se te cae nada por dejarlo para el final.
 
+> **Eso es todo del lado de ManyChat.** NO agregues una acción "Send Message" con un campo `reply`: **el bot entrega la respuesta él solo** (te llama de vuelta por la API de ManyChat, de forma asíncrona). El "External Request" solo dispara al bot; el webhook responde `ok` y el bot manda el mensaje por su cuenta.
+
 ---
 
-## Paso 4: Muestra la respuesta del bot al cliente
+## Paso 3.5: Dile a tu agente QUÉ canal conectaste (clave — si no, no llega la respuesta)
 
-Tu bot le regresa a ManyChat un campo llamado `reply` con el texto de la respuesta. Hay que enseñárselo al cliente:
+El bot manda la respuesta a ManyChat marcando el **tipo de contenido** del canal, y por defecto asume **Instagram**. Si conectaste **Messenger, WhatsApp o Telegram** vía ManyChat y no lo ajustas, ManyChat rechaza el envío **en silencio** y el cliente no recibe nada.
 
-1. Justo después del "External Request", agrega una acción **"Send Message"** (Enviar mensaje).
-2. En el texto del mensaje, mete el campo de respuesta que devolvió tu bot: **`reply`**.
-3. Guarda el flujo.
+Dile a tu agente cuál conectaste para que configure `MANYCHAT_CONTENT_TYPE` en tu `wrangler.toml` antes del deploy:
 
-Listo: ahora el cliente recibe la respuesta de tu bot en el canal donde escribió.
+- Instagram → `MANYCHAT_CONTENT_TYPE = "instagram"` (default)
+- Facebook Messenger → `"messenger"`
+- WhatsApp → `"whatsapp"`
+- Telegram → `"telegram"`
+
+(Tu agente lo pone en la sección `[vars]` del `wrangler.toml` y vuelve a desplegar.)
 
 ---
 
@@ -114,7 +118,7 @@ Cuando el bot necesita pasarte un cliente a ti (handoff), **no** te avisa por Ma
 
 - **El bot no contesta en el canal:** revisa que la URL del External Request termine en `/webhooks/manychat` y que el método sea `POST`.
 - **Error de autorización / el bot responde `401`:** el valor del header `X-Api-Key` en ManyChat y el de `MANYCHAT_WEBHOOK_SECRET` tienen que ser **idénticos**. Vuelve a guardar el secreto (`pnpm wrangler secret put MANYCHAT_WEBHOOK_SECRET`) copiando y pegando el mismo texto, y corre `pnpm run deploy`.
-- **El cliente no ve la respuesta:** asegúrate de que mapeaste el campo `reply` en la acción "Send Message".
+- **El cliente no ve la respuesta (pero el bot sí la procesó):** casi siempre es el canal equivocado. Revisa `MANYCHAT_CONTENT_TYPE` (Paso 3.5). `pnpm wrangler tail` muestra `manychat sendContent` con el error exacto.
 - **No llega ningún mensaje a tu bot:** revisa que el canal (Instagram/Messenger/etc.) esté bien conectado en ManyChat y que el flujo esté activo (publicado).
 
 ---
@@ -126,7 +130,7 @@ Cuando el bot necesita pasarte un cliente a ti (handoff), **no** te avisa por Ma
 | Secreto | `MANYCHAT_API_KEY` (y `OWNER_TELEGRAM_CHAT_ID` o `TWILIO_HANDOFF_CONTENT_SID` + `OWNER_WA_NUMBER` para los avisos al dueño) |
 | Webhook | `<worker-url>/webhooks/manychat` (método `POST`) |
 | Header | `X-Api-Key: <MANYCHAT_API_KEY>` (guarda ese mismo valor como `MANYCHAT_WEBHOOK_SECRET` para que el bot lo exija) |
-| Campo de respuesta | `reply` (mapéalo a "Send Message") |
+| Body | *Add Full Contact Data* (trae `id`, `last_input_text`, `first_name`) |
 | Canales | Instagram, Messenger, WhatsApp, Telegram (conectados en ManyChat) |
 | Costo | Plan de ManyChat (tiene capa gratis limitada) |
 | Dificultad | Media |

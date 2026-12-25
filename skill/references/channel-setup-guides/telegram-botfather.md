@@ -71,7 +71,8 @@ Enter. (No se va a ver en pantalla mientras lo pegas; es normal por seguridad.)
 ## Paso 3 — Publicar el bot y conectar el webhook
 
 El "webhook" es el puente que le dice a Telegram: *"cuando alguien me escriba,
-manda el mensaje a mi Worker"*. Tu Worker lo configura solo al publicarse.
+manda el mensaje a mi Worker"*. **No es automático**: son dos pasos, publicar
+y después registrarlo en Telegram una sola vez (Telegram lo recuerda).
 
 1. Publica tu bot con:
 
@@ -79,14 +80,23 @@ manda el mensaje a mi Worker"*. Tu Worker lo configura solo al publicarse.
    pnpm run deploy
    ```
 
-2. Al terminar, el Worker registra el webhook automáticamente apuntando a:
+2. Crea el **secreto del webhook** (evita que cualquiera con la URL le escriba
+   a tu bot) y registra el webhook con él:
 
-   ```
-   https://TU-WORKER.workers.dev/webhooks/telegram
+   ```bash
+   SECRETO=$(openssl rand -hex 24) && echo "$SECRETO" | pnpm exec wrangler secret put TELEGRAM_WEBHOOK_SECRET
+   curl "https://api.telegram.org/bot<TU_TOKEN>/setWebhook?url=https://TU-WORKER.workers.dev/webhooks/telegram&secret_token=$SECRETO"
    ```
 
-   (Esa dirección sale de la variable `DASHBOARD_BASE_URL` de tu
-   `wrangler.toml`.)
+   La respuesta debe decir `"ok":true`. Telegram mandará ese secreto en cada
+   mensaje y el Worker rechaza lo que no lo traiga. La URL es la de tu Worker
+   con la ruta `/webhooks/telegram` al final (no `/telegram`).
+
+   Para comprobar que quedó registrado:
+
+   ```bash
+   curl "https://api.telegram.org/bot<TU_TOKEN>/getWebhookInfo"
+   ```
 
 3. **Pruébalo**: abre tu bot en Telegram (búscalo por el username que elegiste,
    ej. `@tacoselguero_bot`), toca **Start** y mándale un mensaje. Si te

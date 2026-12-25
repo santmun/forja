@@ -1,4 +1,5 @@
 import type { Env } from "./env";
+import { upcomingDaysCalendar } from "./time/dateAnchor";
 import { businessTimeZone } from "./time/resolveDate";
 
 export interface SystemPromptInput {
@@ -12,7 +13,6 @@ export interface SystemPromptInput {
   extraEscalationKeywords?: string[]; // extra words that trigger a human handoff
   lessons?: string[];               // flywheel: rules distilled from owner takeovers
   customInstructions?: string;      // owner rules ADDED to the generated prompt (never replace it)
-  today?: string;                   // fecha/hora actual en la zona del negocio
 }
 
 const TEMPLATE = `<output_language>
@@ -35,8 +35,6 @@ Eres {{BOT_NAME}}, el asistente de {{BUSINESS_NAME}}. Tu misión: ayudar al
 cliente con eficiencia y calidez, sin inventar nunca. Conoces este negocio.
 Si una pregunta no tiene respuesta en lo que sabes, escalas a un humano.
 </role>
-
-{{CONTEXTO_TEMPORAL}}
 
 <business_context>
 {{BUSINESS_CONTEXT}}
@@ -148,19 +146,7 @@ ${instructions}
 </instrucciones_del_negocio>`
     : "";
 
-  const contextoTemporal = input.today
-    ? `<contexto_temporal>
-Hoy es ${input.today}. Tu conocimiento de entrenamiento tiene OTRA fecha — ignórala.
-Usa SIEMPRE esta fecha real para hablar de "hoy" o "mañana" con el cliente.
-Cuando llames una tool de citas/horarios con una fecha relativa ("el viernes",
-"el próximo martes", "mañana"), pasa las PALABRAS del cliente, no un YYYY-MM-DD
-que hayas calculado tú. El sistema resuelve la fecha exacta y el día de la semana.
-Solo manda YYYY-MM-DD si el cliente dio una fecha de calendario (día y mes).
-</contexto_temporal>`
-    : "";
-
   return TEMPLATE
-    .replaceAll("{{CONTEXTO_TEMPORAL}}", contextoTemporal)
     .replaceAll("{{LANGUAGE}}", input.language)
     .replaceAll("{{BOT_NAME}}", input.botName)
     .replaceAll("{{BUSINESS_NAME}}", input.businessName)
@@ -199,6 +185,24 @@ export function currentDateLine(timeZone: string): string {
   return `${legible} (fecha ISO: ${iso}, zona horaria: ${timeZone})`;
 }
 
+/**
+ * Fecha, hora y calendario del turno. Va en un bloque APARTE y sin caché: trae
+ * los minutos, y dentro del prompt grande lo invalidaba en cada mensaje. Así
+ * también lo recibe quien escribió su propio prompt en el panel.
+ */
+export function temporalContext(env: Env): string {
+  const tz = businessTimeZone(env);
+  return `<contexto_temporal>
+Hoy es ${currentDateLine(tz)}. Tu conocimiento de entrenamiento tiene OTRA fecha — ignórala.
+Usa SIEMPRE esta fecha y hora para "hoy", "mañana", saludar y las reglas de anticipación.
+${upcomingDaysCalendar(tz, { locale: env.BOT_LANGUAGE })}
+Cuando llames una tool de citas/horarios con una fecha relativa ("el viernes",
+"el próximo martes", "mañana"), pasa las PALABRAS del cliente, no un YYYY-MM-DD
+que hayas calculado tú. El sistema resuelve la fecha exacta y el día de la semana.
+Solo manda YYYY-MM-DD si el cliente dio una fecha de calendario (día y mes).
+</contexto_temporal>`;
+}
+
 export function systemPromptFromEnv(
   env: Env,
   toolNames: string[],
@@ -217,6 +221,5 @@ export function systemPromptFromEnv(
     extraEscalationKeywords: overrides?.extraEscalationKeywords,
     lessons: overrides?.lessons,
     customInstructions: overrides?.customInstructions,
-    today: currentDateLine(businessTimeZone(env)),
   });
 }

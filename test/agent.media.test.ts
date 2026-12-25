@@ -20,9 +20,11 @@ vi.mock("agents", () => ({
     setState(s: any) {
       this.state = s;
     }
-    // Tagged-template stub: ingest() upserts into cf_agents_schedules via this.sql
-    sql(..._args: any[]) {
-      return undefined;
+    async listSchedules() {
+      return [];
+    }
+    async schedule(when: Date) {
+      await this.ctx.storage.setAlarm(when.getTime());
     }
   },
 }));
@@ -62,8 +64,15 @@ vi.mock("@ai-sdk/anthropic", () => ({
 }));
 
 function makeStreamResult(text: string) {
+  return makeStreamResultWithTools(text, []);
+}
+
+function makeStreamResultWithTools(
+  text: string,
+  toolCalls: { toolName: string; input: unknown }[],
+) {
   async function* gen() {
-    yield text;
+    if (text) yield text;
   }
   return {
     textStream: gen(),
@@ -72,12 +81,13 @@ function makeStreamResult(text: string) {
       outputTokens: 50,
       cachedInputTokens: 0,
     }),
-    steps: Promise.resolve([{ toolCalls: [] }]),
+    steps: Promise.resolve([{ toolCalls }]),
   };
 }
 
 function makeAgent(opts?: { tier?: "free" | "pro"; aiText?: string }) {
   const storage = { setAlarm: vi.fn(), getAlarm: vi.fn() };
+  const waitUntilJobs: Promise<unknown>[] = [];
 
   const env: any = {
     DB: {},
@@ -93,7 +103,13 @@ function makeAgent(opts?: { tier?: "free" | "pro"; aiText?: string }) {
   // Instantiate via the constructor so class field initializers run — this is
   // what makes the arrow-function `alarm` field exist on the instance.
   // `setState` lives on the mocked base `Agent` prototype.
-  const agent: any = new (SupportAgent as any)({ storage }, env);
+  const ctx = {
+    storage,
+    waitUntil(p: Promise<unknown>) {
+      waitUntilJobs.push(p);
+    },
+  };
+  const agent: any = new (SupportAgent as any)(ctx, env);
   agent.setState({
     conversationId: "conv-1",
     channel: "telegram",
@@ -106,7 +122,12 @@ function makeAgent(opts?: { tier?: "free" | "pro"; aiText?: string }) {
     imageRetryCount: 0,
   });
 
-  return { agent, env, storage };
+  return {
+    agent,
+    env,
+    storage,
+    flushWaitUntil: () => Promise.all(waitUntilJobs),
+  };
 }
 
 function stubConversations(opts?: { paused?: boolean }) {
@@ -206,6 +227,10 @@ describe("SupportAgent.ingest — media (Task 6.3)", () => {
 });
 
 describe("SupportAgent.alarm — multimodal last message (Task 6.3)", () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(PNG, { headers: { "content-type": "image/png" } })));
+  });
   beforeEach(() => {
     vi.restoreAllMocks();
     stubSettings();
@@ -216,7 +241,7 @@ describe("SupportAgent.alarm — multimodal last message (Task 6.3)", () => {
   });
 
   async function runAlarm(opts: { tier: "free" | "pro"; lastContent: string }) {
-    const { agent } = makeAgent({ tier: opts.tier });
+    const { agent, flushWaitUntil } = makeAgent({ tier: opts.tier });
 
     // Fresh stream result per call (the async generator is one-shot).
     streamTextMock.mockReset();
@@ -244,6 +269,7 @@ describe("SupportAgent.alarm — multimodal last message (Task 6.3)", () => {
     ];
 
     await agent.processBuffer();
+    await flushWaitUntil();
     return streamTextMock.mock.calls[0][0].messages;
   }
 
@@ -256,7 +282,7 @@ describe("SupportAgent.alarm — multimodal last message (Task 6.3)", () => {
     const last = messages[messages.length - 1];
     expect(Array.isArray(last.content)).toBe(true);
     expect(last.content).toEqual([
-      { type: "image", image: new URL("https://example.com/pic.png") },
+      { type: "image", image: PNG, mediaType: "image/png" },
       { type: "text", text: "describe esto" },
     ]);
   });
@@ -272,7 +298,7 @@ describe("SupportAgent.alarm — multimodal last message (Task 6.3)", () => {
   });
 
   it("caches the system prompt as a SystemModelMessage with an ephemeral breakpoint", async () => {
-    const { agent } = makeAgent({ tier: "free" });
+    const { agent, flushWaitUntil } = makeAgent({ tier: "free" });
 
     streamTextMock.mockReset();
     streamTextMock.mockImplementation(() => makeStreamResult("ok"));
@@ -292,10 +318,14 @@ describe("SupportAgent.alarm — multimodal last message (Task 6.3)", () => {
 
     agent.state.pendingMessages = [{ text: "hola", receivedAt: Date.now() }];
     await agent.processBuffer();
+    await flushWaitUntil();
 
     const arg = streamTextMock.mock.calls[0][0];
     expect(Array.isArray(arg.system)).toBe(true);
-    expect(arg.system).toHaveLength(1);
+    // La fecha va aparte y sin caché: cambia cada minuto.
+    expect(arg.system).toHaveLength(2);
+    expect(arg.system[1].content).toContain("<contexto_temporal>");
+    expect(arg.system[1].providerOptions).toBeUndefined();
     expect(arg.system[0].role).toBe("system");
     expect(typeof arg.system[0].content).toBe("string");
     expect(arg.system[0].providerOptions).toEqual({
@@ -305,7 +335,7 @@ describe("SupportAgent.alarm — multimodal last message (Task 6.3)", () => {
 
   it("honors model_override=sonnet from settings", async () => {
     stubSettings({ model_override: "sonnet" });
-    const { agent } = makeAgent({ tier: "free" });
+    const { agent, flushWaitUntil } = makeAgent({ tier: "free" });
 
     streamTextMock.mockReset();
     streamTextMock.mockImplementation(() => makeStreamResult("ok"));
@@ -325,13 +355,14 @@ describe("SupportAgent.alarm — multimodal last message (Task 6.3)", () => {
 
     agent.state.pendingMessages = [{ text: "hola", receivedAt: Date.now() }];
     await agent.processBuffer();
+    await flushWaitUntil();
 
     const arg = streamTextMock.mock.calls[0][0];
-    expect(arg.model).toEqual({ modelId: "claude-sonnet-4-5-20250929" });
+    expect(arg.model).toEqual({ modelId: "claude-sonnet-5" });
   });
 
   it("si streamText tira 400, manda la respuesta de generateText (no el error genérico)", async () => {
-    const { agent } = makeAgent({ tier: "free" });
+    const { agent, flushWaitUntil } = makeAgent({ tier: "free" });
     const sendReply = vi.fn(async () => {});
 
     streamTextMock.mockReset();
@@ -360,12 +391,141 @@ describe("SupportAgent.alarm — multimodal last message (Task 6.3)", () => {
 
     agent.state.pendingMessages = [{ text: "hola", receivedAt: Date.now() }];
     await agent.processBuffer();
+    await flushWaitUntil();
 
     expect(generateTextMock).toHaveBeenCalledTimes(1);
     expect(sendReply).toHaveBeenCalled();
     const sent = sendReply.mock.calls.at(0)?.at(0) as { chunks: string[] } | undefined;
     expect(sent?.chunks.join("")).toContain("Hola, ¿en qué te ayudo?");
     expect(sent?.chunks.join("")).not.toMatch(/Algo falló de mi lado/);
+  });
+
+  it("returns before the LLM turn finishes so the alarm lock is not held", async () => {
+    const { agent, flushWaitUntil } = makeAgent({ tier: "free" });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+
+    streamTextMock.mockReset();
+    streamTextMock.mockImplementation(() => makeStreamResult("ok"));
+    vi.spyOn(MessagesRepo.prototype, "append").mockImplementation(async () => {
+      await gate;
+      return "msg-1";
+    });
+    vi.spyOn(MessagesRepo.prototype, "lastN").mockResolvedValue([
+      { role: "user", content: "tour + fecha + 4 pax + hotel" },
+    ] as any);
+    vi.spyOn(ConversationsRepo.prototype, "touchLastMessage").mockResolvedValue(
+      undefined as any,
+    );
+    vi.spyOn(senderMod, "pickAdapter").mockReturnValue({
+      sendReply: vi.fn(async () => {}),
+    } as any);
+
+    agent.state.pendingMessages = [
+      { text: "tour + fecha + 4 pax + hotel", receivedAt: Date.now() },
+    ];
+
+    await expect(agent.processBuffer()).resolves.toBeUndefined();
+    expect(agent.state.pendingMessages).toHaveLength(0);
+    expect(streamTextMock).not.toHaveBeenCalled();
+
+    release();
+    await flushWaitUntil();
+    expect(streamTextMock).toHaveBeenCalled();
+  });
+
+  it("a second processBuffer during an in-flight turn does not re-send the same buffer", async () => {
+    const { agent, flushWaitUntil } = makeAgent({ tier: "free" });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+
+    streamTextMock.mockReset();
+    streamTextMock.mockImplementation(() => makeStreamResult("ok"));
+    vi.spyOn(MessagesRepo.prototype, "append").mockImplementation(async () => {
+      await gate;
+      return "msg-1";
+    });
+    vi.spyOn(MessagesRepo.prototype, "lastN").mockResolvedValue([
+      { role: "user", content: "hola" },
+    ] as any);
+    vi.spyOn(ConversationsRepo.prototype, "touchLastMessage").mockResolvedValue(
+      undefined as any,
+    );
+    const sendReply = vi.fn(async () => {});
+    vi.spyOn(senderMod, "pickAdapter").mockReturnValue({ sendReply } as any);
+
+    agent.state.pendingMessages = [{ text: "hola", receivedAt: Date.now() }];
+    await agent.processBuffer();
+    await agent.processBuffer(); // empty buffer — no second turn
+    release();
+    await flushWaitUntil();
+
+    expect(sendReply).toHaveBeenCalledTimes(1);
+  });
+
+  it("pauseBot sin texto: no manda nada al cliente y conserva la herramienta y su costo", async () => {
+    const { agent, flushWaitUntil } = makeAgent({ tier: "free" });
+    const sendReply = vi.fn(async () => {});
+    const append = vi.fn().mockResolvedValue("msg-id");
+
+    streamTextMock.mockReset();
+    streamTextMock.mockImplementation(() =>
+      makeStreamResultWithTools("", [{ toolName: "pauseBot", input: { minutes: 60 } }]),
+    );
+    generateTextMock.mockReset();
+
+    vi.spyOn(MessagesRepo.prototype, "append").mockImplementation(append);
+    vi.spyOn(MessagesRepo.prototype, "lastN").mockResolvedValue([
+      { role: "user", content: "hola" },
+    ] as any);
+    vi.spyOn(ConversationsRepo.prototype, "touchLastMessage").mockResolvedValue(undefined as any);
+    vi.spyOn(senderMod, "pickAdapter").mockReturnValue({ sendReply } as any);
+
+    agent.state.pendingMessages = [{ text: "hola", receivedAt: Date.now() }];
+    await agent.processBuffer();
+    await flushWaitUntil();
+
+    const assistantAppends = append.mock.calls.filter((c) => c[1] === "assistant");
+    expect(assistantAppends).toHaveLength(1);
+    expect(assistantAppends[0][2]).toBe("");
+    expect(assistantAppends[0][3]).toMatchObject({ inputTokens: 100, toolCalls: [{ toolName: "pauseBot" }] });
+    expect(append).toHaveBeenCalledWith("conv-1", "user", "hola");
+    expect(sendReply).not.toHaveBeenCalled();
+  });
+
+  it("omite filas vacías del historial para que Anthropic no reciba bloques vacíos", async () => {
+    const { agent, flushWaitUntil } = makeAgent({ tier: "free" });
+
+    streamTextMock.mockReset();
+    streamTextMock.mockImplementation(() => makeStreamResult("ok"));
+    generateTextMock.mockReset();
+
+    vi.spyOn(MessagesRepo.prototype, "append").mockResolvedValue(undefined as any);
+    vi.spyOn(MessagesRepo.prototype, "lastN").mockResolvedValue([
+      { role: "user", content: "hola" },
+      { role: "assistant", content: "" },
+      { role: "assistant", content: "   " },
+      { role: "user", content: "sigo aquí" },
+    ] as any);
+    vi.spyOn(ConversationsRepo.prototype, "touchLastMessage").mockResolvedValue(undefined as any);
+    vi.spyOn(senderMod, "pickAdapter").mockReturnValue({
+      sendReply: vi.fn(async () => {}),
+    } as any);
+
+    agent.state.pendingMessages = [{ text: "sigo aquí", receivedAt: Date.now() }];
+    await agent.processBuffer();
+    await flushWaitUntil();
+
+    const messages = streamTextMock.mock.calls[0][0].messages as { role: string; content: string }[];
+    expect(messages.every((m) => String(m.content ?? "").trim().length > 0)).toBe(true);
+    expect(messages).toEqual([
+      { role: "user", content: "hola" },
+      { role: "user", content: "sigo aquí" },
+    ]);
   });
 });
 
@@ -382,7 +542,7 @@ describe("SupportAgent.ingest — bot_paused (settings)", () => {
     vi.restoreAllMocks();
   });
 
-  it("buffers the client message but does NOT arm the alarm when bot_paused=1", async () => {
+  it("does NOT arm the alarm nor buffer the message when bot_paused=1", async () => {
     stubSettings({ bot_paused: "1" });
     const { agent, storage } = makeAgent({ tier: "free" });
     stubConversations();
@@ -393,11 +553,70 @@ describe("SupportAgent.ingest — bot_paused (settings)", () => {
       text: "hola, estoy pausado?",
     });
 
-    // Message is persisted in the buffer …
-    expect(agent.state.pendingMessages).toHaveLength(1);
-    expect(agent.state.pendingMessages[0].text).toBe("hola, estoy pausado?");
+    // Se registra en D1, no en el buffer: al reanudar se guardaría dos veces.
+    expect(agent.state.pendingMessages).toHaveLength(0);
     // … but the bot stays silent: no alarm scheduled.
     expect(storage.setAlarm).not.toHaveBeenCalled();
+  });
+
+  it("records the customer message when bot_paused=1, so the team can see it", async () => {
+    stubSettings({ bot_paused: "1" });
+    const { agent } = makeAgent({ tier: "free" });
+    stubConversations();
+    const append = vi
+      .spyOn(MessagesRepo.prototype, "append")
+      .mockResolvedValue(undefined as any);
+
+    await agent.ingest({
+      channel: "telegram",
+      channelUserId: "u1",
+      text: "hola, hay alguien?",
+    });
+
+    expect(append).toHaveBeenCalledWith("conv-1", "user", "hola, hay alguien?");
+    expect(agent.state.pendingMessages).toHaveLength(0);
+  });
+
+  it("records the customer message when the conversation is paused", async () => {
+    stubSettings();
+    const { agent, storage } = makeAgent({ tier: "free" });
+    stubConversations({ paused: true });
+    const append = vi
+      .spyOn(MessagesRepo.prototype, "append")
+      .mockResolvedValue(undefined as any);
+
+    await agent.ingest({
+      channel: "telegram",
+      channelUserId: "u1",
+      text: "sigo esperando",
+    });
+
+    expect(append).toHaveBeenCalledWith("conv-1", "user", "sigo esperando");
+    // El bot sigue callado.
+    expect(storage.setAlarm).not.toHaveBeenCalled();
+  });
+
+  it("records the voice note as text while paused, not as an empty message", async () => {
+    stubSettings();
+    const { agent } = makeAgent({ tier: "free", aiText: "hola desde un audio" });
+    stubConversations({ paused: true });
+    const append = vi
+      .spyOn(MessagesRepo.prototype, "append")
+      .mockResolvedValue(undefined as any);
+
+    await agent.ingest({
+      channel: "telegram",
+      channelUserId: "u1",
+      audioUrl: "https://example.com/voice.ogg",
+    });
+
+    // Media runs BEFORE the pause check, so what lands in the dashboard is
+    // readable text and not an empty row.
+    expect(append).toHaveBeenCalledTimes(1);
+    const [convId, role, text] = append.mock.calls[0];
+    expect(convId).toBe("conv-1");
+    expect(role).toBe("user");
+    expect(String(text).length).toBeGreaterThan(0);
   });
 
   it("arms the alarm when bot is not paused", async () => {

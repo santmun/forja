@@ -33,8 +33,11 @@ export default defineConfig({
     // `exclude` reemplaza el valor por defecto en vez de sumarse, así que hay que
     // reponerlo con configDefaults o se pierde el filtro de node_modules.
     exclude: [...configDefaults.exclude, "**/._*"],
+    setupFiles: ["test/helpers/apagarMiniflare.ts"],
     pool: "forks",
-    poolOptions: { forks: { singleFork: true } },
+    // Vitest 4 quitó `poolOptions`. Pocos forks a propósito: cada prueba levanta un
+    // workerd, y con un fork por núcleo la máquina se queda sin puertos.
+    maxWorkers: 4,
     // Most tests spin up a real Miniflare (workerd process + full D1 schema)
     // in beforeEach; under machine load that alone can blow the 5s default.
     // These are integration tests — give them real headroom.

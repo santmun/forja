@@ -51,6 +51,9 @@ CREATE TABLE IF NOT EXISTS leads (
 );
 CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status);
 CREATE INDEX IF NOT EXISTS idx_leads_created ON leads(created_at);
+-- Inbox counts leads per conversation (×50 rows, panel refresh ~10s).
+-- Existing remote DBs: run this CREATE INDEX separately (see src/db/MIGRATIONS.md).
+CREATE INDEX IF NOT EXISTS idx_leads_conv ON leads(conversation_id);
 
 CREATE TABLE IF NOT EXISTS tickets (
   id TEXT PRIMARY KEY,
@@ -65,6 +68,8 @@ CREATE TABLE IF NOT EXISTS tickets (
   FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
+-- Inbox counts open tickets per conversation. Same remote-DB note as idx_leads_conv.
+CREATE INDEX IF NOT EXISTS idx_tickets_conv ON tickets(conversation_id);
 
 CREATE TABLE IF NOT EXISTS admin_emails (
   email TEXT PRIMARY KEY,
@@ -203,3 +208,32 @@ CREATE TABLE IF NOT EXISTS template_sends (
   UNIQUE (campaign_key, conversation_id)
 );
 CREATE INDEX IF NOT EXISTS idx_template_sends_time ON template_sends(sent_at);
+
+-- Release conversations locked to a resolved ticket or a missing ticket id.
+-- Safe to re-run on every db:apply. Matches TicketsRepo.cleanupStaleOpenTicketRefs.
+UPDATE conversations SET open_ticket_id = NULL
+WHERE open_ticket_id IS NOT NULL
+  AND (open_ticket_id NOT IN (SELECT id FROM tickets)
+       OR open_ticket_id IN (SELECT id FROM tickets WHERE status = 'resolved'));
+
+-- Recibos de WhatsApp Cloud (sent / delivered / read / failed).
+-- Se ligan al mensaje saliente por el wamid que Graph devuelve al enviar.
+-- Un webhook que llega antes del insert deja message_id vacío y el envío lo completa.
+CREATE TABLE IF NOT EXISTS message_deliveries (
+  wamid TEXT PRIMARY KEY,
+  message_id TEXT,
+  conversation_id TEXT,
+  status TEXT NOT NULL,
+  error_code INTEGER,
+  error_title TEXT,
+  status_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_deliveries_message ON message_deliveries(message_id);
+CREATE INDEX IF NOT EXISTS idx_deliveries_conv ON message_deliveries(conversation_id);
+
+-- Mensajes ya recibidos, por id del proveedor (evita contestar dos veces un reenvío).
+CREATE TABLE IF NOT EXISTS processed_messages (
+  id TEXT PRIMARY KEY,
+  seen_at INTEGER NOT NULL
+);

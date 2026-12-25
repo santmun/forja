@@ -1,4 +1,5 @@
 import { generateText, streamText } from "ai";
+import { joinStepTexts } from "./stepText";
 import { formatLlmError, isLikelyRequestOrStreamFailure } from "./errorDetail";
 
 export interface LlmTurnArgs {
@@ -17,6 +18,7 @@ export interface LlmTurnResult {
   cachedTokens: number;
   toolCallCount: number;
   toolCallsMade: { toolName: string; input: unknown }[];
+  toolResults: { tool: string; output: string }[];
 }
 
 function callArgs(args: LlmTurnArgs) {
@@ -48,6 +50,12 @@ function fromSteps(steps: any[] | undefined) {
         input: tc.input,
       })),
     ),
+    toolResults: list.flatMap((s) =>
+      (s.toolResults ?? []).map((tr: any) => ({
+        tool: String(tr.toolName),
+        output: typeof tr.output === "string" ? tr.output : JSON.stringify(tr.output ?? ""),
+      })),
+    ),
   };
 }
 
@@ -59,13 +67,13 @@ async function streamTurn(args: LlmTurnArgs): Promise<LlmTurnResult> {
   }
   const usage = await result.usage;
   const steps = await result.steps;
-  return { text, ...fromUsage(usage), ...fromSteps(steps) };
+  return { text: joinStepTexts(steps) ?? text, ...fromUsage(usage), ...fromSteps(steps) };
 }
 
 async function generateTurn(args: LlmTurnArgs): Promise<LlmTurnResult> {
   const result = await generateText(callArgs(args));
   return {
-    text: result.text ?? "",
+    text: joinStepTexts(result.steps) ?? result.text ?? "",
     ...fromUsage(result.usage),
     ...fromSteps(result.steps),
   };

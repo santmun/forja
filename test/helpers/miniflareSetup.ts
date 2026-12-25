@@ -1,4 +1,4 @@
-import { Miniflare } from "miniflare";
+import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,8 +36,17 @@ export default {
 };
 `;
 
+const vivas: Miniflare[] = [];
+
+export const instanciasVivas = () => vivas.length;
+
+/** Apaga las instancias creadas a partir de la posición `desde`. */
+export async function apagarDesde(desde: number): Promise<void> {
+  await Promise.allSettled(vivas.splice(desde).map((mf) => mf.dispose()));
+}
+
 export async function createTestMiniflare() {
-  const mf = new Miniflare({
+  const mf = new Miniflare(convertV4MiniflareOptions({
     modules: [{ type: "ESModule", path: "index.js", contents: INLINE_WORKER }],
     d1Databases: ["DB"],
     durableObjects: { AGENT: "SupportAgent" },
@@ -50,14 +59,15 @@ export async function createTestMiniflare() {
       BOT_TIER: "pro",
       BUFFER_SECONDS: "1", // fast for tests
     },
-  });
+  }));
+  vivas.push(mf);
   // Apply schema
   const db = await mf.getD1Database("DB");
   const schemaSql = await import("fs").then((fs) =>
     fs.readFileSync(path.join(ROOT, "src", "db", "schema.sql"), "utf-8")
   );
-  // D1's exec() expects one complete statement per call, so split on ";",
-  // strip SQL comment lines, and collapse each statement onto a single line.
+  // prepare() takes one complete statement, so split on ";", strip SQL comment
+  // lines, and collapse each statement onto a single line.
   const statements = schemaSql
     .split(";")
     .map((chunk) =>
@@ -69,8 +79,8 @@ export async function createTestMiniflare() {
         .trim()
     )
     .filter((stmt) => stmt.length > 0);
-  for (const stmt of statements) {
-    await db.exec(stmt);
-  }
+  // Un solo viaje para todo el esquema: sentencia por sentencia eran decenas de
+  // conexiones por prueba, y la suite completa agotaba los puertos (EADDRNOTAVAIL).
+  await db.batch(statements.map((stmt) => db.prepare(stmt)));
   return mf;
 }

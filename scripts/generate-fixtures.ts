@@ -16,7 +16,7 @@
  *     throwing. CI and `kb:reindex` depend on this.
  *
  * Supported source extensions: .md, .mdx, .txt, .json
- *   - text files  -> one chunk per file (whole file as `content`)
+ *   - text files  -> se parten en trozos de ~1200 caracteres (src/kb/chunk.ts)
  *   - .json files -> if the file is an array of {id?, title?, content|text|body},
  *                    each entry becomes its own chunk; otherwise the raw JSON
  *                    string is stored as a single chunk.
@@ -24,6 +24,7 @@
 import { readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { resolve, dirname, relative, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { chunkContent, MAX_FILE_CHUNKS } from "../src/kb/chunk";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
@@ -115,7 +116,12 @@ function fixturesFromJson(file: string, rel: string): KbFixture[] {
 function fixturesFromText(file: string, rel: string): KbFixture[] {
   const content = readFileSync(file, "utf8").trim();
   if (!content) return [];
-  return [{ id: slug(rel), source: rel, title: firstHeadingOrName(content, rel), content }];
+  const title = firstHeadingOrName(content, rel);
+  const base = slug(rel);
+  const chunks = chunkContent(content, MAX_FILE_CHUNKS);
+  // Un solo trozo conserva el id de siempre (slug); varios usan slug#i.
+  if (chunks.length <= 1) return [{ id: base, source: rel, title, content: chunks[0] ?? content }];
+  return chunks.map((chunk, i) => ({ id: `${base}#${i}`, source: rel, title, content: chunk }));
 }
 
 export function buildFixtures(kbDir: string = KB_DIR): KbFixture[] {

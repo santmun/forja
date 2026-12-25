@@ -1,10 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { buildTools, type ToolContext } from "../../src/tools/index";
 
-function makeCtx(tier: "free" | "pro", niche?: string): ToolContext {
+function makeCtx(tier: "free" | "pro", niche?: string, calcom = true): ToolContext {
   const env = {
     BOT_TIER: tier,
     BOT_NICHE: niche,
+    ...(calcom ? { CALCOM_API_KEY: "cal_x", CALCOM_EVENT_TYPE_ID: "1" } : {}),
     DB: {} as any,
     AI: {} as any,
     BUSINESS_NAME: "Test",
@@ -47,6 +48,10 @@ describe("buildTools", () => {
     ]);
     expect(tools.scheduleAppointment).toBeDefined();
     expect(tools.catalogQuery).toBeDefined();
+  });
+
+  it("sin Cal.com no ofrece agendar (y no le pide el correo al cliente)", () => {
+    expect(buildTools(makeCtx("free", undefined, false)).scheduleAppointment).toBeUndefined();
   });
 
   it("el Starter genérico no agrega tools de nicho (aunque BOT_NICHE traiga un giro)", () => {

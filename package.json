@@ -1,7 +1,8 @@
 {
   "name": "forja",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
+  "packageManager": "pnpm@10.33.0",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
@@ -18,23 +19,23 @@
     "eval": "tsx scripts/eval-bot-live.ts"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^3.0.0",
-    "@ai-sdk/openai": "^3.0.68",
-    "@ai-sdk/xai": "^3.0.106",
-    "@anthropic-ai/sdk": "^0.90.0",
-    "agents": "^0.1.0",
-    "ai": "^6.0.0",
-    "hono": "^4.10.0",
-    "resend": "^6.12.0",
-    "zod": "^4.3.6"
+    "@ai-sdk/anthropic": "^3.0.150",
+    "@ai-sdk/openai": "^3.0.151",
+    "@ai-sdk/xai": "^3.0.156",
+    "agents": "^0.37.1",
+    "ai": "^6.0.353",
+    "hono": "^4.13.28",
+    "resend": "^6.51.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20260531.1",
-    "@types/node": "^25.9.1",
-    "miniflare": "^4.20260526.0",
-    "tsx": "^4.22.3",
-    "typescript": "^5",
-    "vitest": "^4.1.7",
-    "wrangler": "^4.95.0"
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^26.6.12",
+    "miniflare": "^5.20261217.1",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
   }
 }

@@ -146,8 +146,8 @@ describe("summarize", () => {
 });
 
 describe("constantes del runner", () => {
-  it("usa Sonnet 4.x como juez", () => {
-    expect(JUDGE_MODEL).toBe("claude-sonnet-4-5-20250929");
+  it("usa un Sonnet vigente como juez", () => {
+    expect(JUDGE_MODEL).toBe("claude-sonnet-5");
   });
   it("umbral por defecto = 0.85", () => {
     expect(DEFAULT_THRESHOLD).toBe(0.85);

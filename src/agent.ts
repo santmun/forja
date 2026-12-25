@@ -3,20 +3,29 @@ import type { SystemModelMessage } from "ai";
 import type { Env } from "./env";
 import { Db } from "./db/client";
 import { ConversationsRepo } from "./db/conversations";
-import { MessagesRepo } from "./db/messages";
+import { paraElModelo, MessagesRepo, usableHistory } from "./db/messages";
 import { isPro } from "./config";
 import { resolveAgentConfig } from "./settings-loader";
 import { buildTools } from "./tools";
-import { buildMultimodalUserMessage } from "./media/vision";
-import { chunkReply } from "./replies/chunker";
+import {
+  AUDIO_EMPTY,
+  AUDIO_NOT_UNDERSTOOD,
+  IMAGE_NO_CAPTION,
+  PHOTO_UNREADABLE_NOTE,
+  imageTurn,
+} from "./media/inbound";
+import { chunkReply, stripMarkdown } from "./replies/chunker";
 import { pickAdapter } from "./replies/sender";
 import { selectModel } from "./upgrade/modelSelector";
 import type { Tier } from "./upgrade/modelSelector";
 import { monthIaCostUsd, applyBudgetGuard } from "./budget";
 import { CustomerFactsRepo } from "./db/facts";
+import { temporalContext } from "./system-prompt";
 import { createModel } from "./llm/provider";
 import { formatLlmError } from "./llm/errorDetail";
 import { runLlmTurn } from "./llm/runTurn";
+import { llmFailureReply } from "./failureReply";
+import { isSilentTurn, writeClosingText, type ClosingToolResult } from "./llm/closingText";
 import { costOfUsage } from "./pricing";
 import type { ChannelId } from "./channels/shared";
 import { maskTelegramToken, unmaskTelegramToken } from "./telegramFiles";
@@ -56,6 +65,9 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     imageRetryCount: 0,
   };
 
+  /** Cola de turnos de esta conversación (ver processBuffer). Nunca rechaza. */
+  private turnChain: Promise<void> = Promise.resolve();
+
   /**
    * Called by the Worker fetch handler when a webhook arrives for this user.
    * Buffers the message, schedules/resets an alarm.
@@ -75,15 +87,28 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       conversationId: conv.id,
     });
 
-    // Owner intervened → pause the bot, do NOT process this as user input
-    if (payload.isOwnerMessage) {
-      const pausedUntil = Date.now() + 60 * 60 * 1000;
-      await convs.setPausedUntil(conv.id, pausedUntil);
-      return { acknowledged: true };
-    }
+    // Un mensaje de isOwnerMessage NO pausa el bot. Ese flag solo lo pone
+    // Telegram cuando quien escribe es OWNER_TELEGRAM_CHAT_ID, y en un chat 1 a 1
+    // el dueño no puede escribir en el hilo de un cliente: siempre es el dueño
+    // PROBANDO su bot. Pausar ahí creaba un ciclo (reanudar → probar → pausa).
+    // Tomar el control de verdad se hace desde el panel (responder o Pausar).
 
-    // If paused, ignore (bot stays silent)
+    // Media is processed BEFORE the pause checks on purpose: a paused
+    // conversation still has to leave the customer's message in the panel, and
+    // it has to be readable there — the transcript of a voice note, not
+    // "(audio)".
+    const { processedText, hasImage } = await this.processMedia(payload);
+
+    // Conversation paused (a human took over): the bot stays silent, but the
+    // customer's message MUST still be recorded. Otherwise it never shows up in
+    // the dashboard and the team has no way to see what it is supposed to
+    // answer by hand — which is the whole point of pausing.
+    //
+    // Seen in production on 2026-07-29: a teammate replied from his own phone
+    // while the conversation was paused and his message never reached the
+    // dashboard.
     if (await convs.isPaused(conv.id)) {
+      await this.recordWithoutReplying(db, conv.id, processedText);
       return { acknowledged: true };
     }
 
@@ -91,10 +116,29 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     // la conversación descansa 1 hora, sin respuesta y sin gastar LLM.
     if (payload.text && !payload.audioUrl && !payload.imageUrl) {
       try {
-        const { isRepeatSpam, SPAM_SNOOZE_MS, isOverDailyCap, DAILY_CAP_SNOOZE_MS, DAILY_CAP_MESSAGE } =
+        const { isRepeatSpam, SPAM_SNOOZE_MS, isOverDailyCap, DAILY_CAP_SNOOZE_MS, DAILY_CAP_MESSAGE, REPEAT_PAUSE_MESSAGE } =
           await import("./spam");
         if (await isRepeatSpam(db, conv.id, payload.text)) {
           await convs.setPausedUntil(conv.id, Date.now() + SPAM_SNOOZE_MS);
+          await this.recordWithoutReplying(db, conv.id, processedText);
+          // Quien repite casi nunca es un bot: es alguien con prisa que cree que
+          // no lo leyeron. Se le avisa y queda un ticket para que alguien lo tome.
+          try {
+            const channel = payload.channel as ChannelId;
+            await new MessagesRepo(db).append(conv.id, "assistant", REPEAT_PAUSE_MESSAGE);
+            await pickAdapter(channel).sendReply(
+              { channel, channelUserId: payload.channelUserId, chunks: [REPEAT_PAUSE_MESSAGE] },
+              this.env,
+            );
+            const { handoffHumanTool } = await import("./tools/handoffHuman");
+            await (handoffHumanTool(this.env, () => conv.id) as any).execute({
+              reason: "mensajes repetidos",
+              summary: `Mandó varias veces "${payload.text.slice(0, 120)}" y el bot quedó en pausa 1 hora. Puede ser alguien con prisa: contéstale tú si hace falta.`,
+              category: "other",
+            });
+          } catch (e) {
+            console.warn("[spam-guard] aviso o ticket falló:", e);
+          }
           console.warn(`[spam-guard] conv ${conv.id} en cooldown 1h (mensaje repetido)`);
           return { acknowledged: true };
         }
@@ -103,6 +147,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         // isPaused antes de llegar aquí).
         if (await isOverDailyCap(db, conv.id)) {
           await convs.setPausedUntil(conv.id, Date.now() + DAILY_CAP_SNOOZE_MS);
+          await this.recordWithoutReplying(db, conv.id, processedText);
           await new MessagesRepo(db).append(conv.id, "assistant", DAILY_CAP_MESSAGE);
           const channel = payload.channel as ChannelId;
           await pickAdapter(channel).sendReply(
@@ -118,36 +163,16 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       }
     }
 
-    // Process media (audio → transcription, image → Pro-gated multimodal marker)
-    let processedText = payload.text ?? "";
-    let hasImage = false;
+    // Resolve effective config (D1 settings overlaid on env defaults).
+    // We need at least bot_paused (to decide whether to reply) and the buffer.
+    const cfg = await resolveAgentConfig(this.env, []);
 
-    if (payload.audioUrl) {
-      try {
-        const { transcribeAudio } = await import("./media/transcribe");
-        const result = await transcribeAudio(payload.audioUrl, this.env);
-        processedText = result.text || "(audio sin transcripción)";
-      } catch (e) {
-        console.error("[ingest] transcription failed:", e);
-        processedText = "(no pude entender el audio)";
-      }
-    }
-
-    if (payload.imageUrl) {
-      hasImage = true;
-      // Pro-only: if free tier, strip the image and inform the bot owner-side
-      if (!isPro(this.env)) {
-        processedText =
-          (processedText || "") +
-          "\n(El cliente mandó una imagen, pero tu plan no soporta análisis de imágenes.)";
-      } else {
-        processedText =
-          (processedText || "(imagen sin caption)") +
-          // MASKED: a Telegram file URL carries the bot token inside, and this
-          // marker gets persisted in D1 (and shown in the dashboard, and
-          // included in exports). See src/telegramFiles.ts.
-          `\n[IMAGE_URL: ${maskTelegramToken(payload.imageUrl)}]`;
-      }
+    // Bot apagado desde el panel: el mensaje se registra (el dueño lo tiene que
+    // poder leer) y no se responde. No entra al buffer: ya quedó en D1, y al
+    // reanudar se guardaría por segunda vez.
+    if (cfg.botPaused) {
+      await this.recordWithoutReplying(db, conv.id, processedText);
+      return { acknowledged: true };
     }
 
     // Append to buffer (we always persist the client's message)
@@ -161,21 +186,6 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       imageRetryCount: hasImage ? 0 : this.state.imageRetryCount,
     });
 
-    // Resolve effective config (D1 settings overlaid on env defaults).
-    // We need at least bot_paused (to decide whether to reply) and the buffer.
-    const cfg = await resolveAgentConfig(this.env, []);
-
-    // Owner paused the bot via the dashboard → keep the message buffered but
-    // stay silent: do NOT arm the alarm, so alarm() never runs.
-    if (cfg.botPaused) {
-      return { acknowledged: true };
-    }
-
-    // Schedule buffer processing via the agents SDK scheduler.
-    // The SDK overrides alarm() to dispatch named callbacks from its
-    // cf_agents_schedules table, so raw ctx.storage.setAlarm() alone won't
-    // invoke our code. We upsert a fixed 'msg-buffer' row (so rapid messages
-    // debounce to a single fire) and set the raw alarm as the trigger.
     // Rescue for stranded messages: a Cloudflare alarm can silently fail to
     // fire. When that happens the customer's message sits in the buffer until
     // they write again — we saw a real customer wait 11 minutes before typing
@@ -185,14 +195,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     const oldestAt = pending[0]?.receivedAt ?? Date.now();
     const hasStranded = Date.now() - oldestAt > cfg.bufferMs * 2;
     const alarmAt = Date.now() + (hasStranded ? 500 : cfg.bufferMs);
-    const alarmAtSec = Math.floor(alarmAt / 1000);
-    this.sql`
-      INSERT OR REPLACE INTO cf_agents_schedules
-        (id, callback, payload, type, time, created_at)
-      VALUES
-        ('msg-buffer', 'processBuffer', '{}', 'delayed', ${alarmAtSec}, unixepoch())
-    `;
-    await this.ctx.storage.setAlarm(alarmAt);
+    await this.programarBuffer(alarmAt);
     // Cheap guard against the lost alarm: if it didn't get registered, retry
     // once and leave a trace in the log.
     if ((await this.ctx.storage.getAlarm()) === null) {
@@ -205,9 +208,74 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
   }
 
   /**
+   * Audio → transcription, image → Pro-gated multimodal marker.
+   *
+   * Extracted from ingest() so the paused paths can record a READABLE message:
+   * the transcript of the voice note, not a placeholder.
+   */
+  private async processMedia(
+    payload: AgentIncomingPayload,
+  ): Promise<{ processedText: string; hasImage: boolean }> {
+    let processedText = payload.text ?? "";
+    let hasImage = false;
+
+    if (payload.audioUrl) {
+      try {
+        const { transcribeAudio } = await import("./media/transcribe");
+        const result = await transcribeAudio(payload.audioUrl, this.env);
+        processedText = result.text || AUDIO_EMPTY;
+      } catch (e) {
+        console.error("[ingest] transcription failed:", e);
+        processedText = AUDIO_NOT_UNDERSTOOD;
+      }
+    }
+
+    if (payload.imageUrl) {
+      hasImage = true;
+      // Pro-only: if free tier, strip the image and inform the bot owner-side
+      if (!isPro(this.env)) {
+        processedText =
+          (processedText || "") +
+          "\n(El cliente mandó una imagen, pero tu plan no soporta análisis de imágenes.)";
+      } else {
+        processedText =
+          (processedText || IMAGE_NO_CAPTION) +
+          // MASKED: a Telegram file URL carries the bot token inside, and this
+          // marker gets persisted in D1 (and shown in the dashboard, and
+          // included in exports). See src/telegramFiles.ts.
+          `\n[IMAGE_URL: ${maskTelegramToken(payload.imageUrl)}]`;
+      }
+    }
+
+    return { processedText, hasImage };
+  }
+
+  /**
+   * The bot is not going to answer this one, but the customer's message still
+   * has to end up in the dashboard so a human can pick it up.
+   *
+   * Best-effort on purpose: if D1 hiccups, the webhook must not fail — losing
+   * the record is bad, returning an error to the channel is worse.
+   */
+  private async recordWithoutReplying(
+    db: Db,
+    conversationId: string,
+    text: string,
+  ): Promise<void> {
+    if (!text.trim()) return;
+    try {
+      await new MessagesRepo(db).append(conversationId, "user", text);
+      // Sin esto la conversación no sube en la bandeja y nadie ve que escribió.
+      await new ConversationsRepo(db).touchLastMessage(conversationId);
+    } catch (e) {
+      console.error("[ingest] could not record the message while paused:", e);
+    }
+  }
+
+  /**
    * Called by the agents SDK scheduler when the msg-buffer task fires.
-   * Processes accumulated messages as one input, runs the LLM loop, and
-   * sends the chunked reply over the channel adapter.
+   * Drains the buffer (keeps burst coalescing) and detaches the LLM turn
+   * from the alarm lock — see `runBufferedTurn`.
    */
   async processBuffer(): Promise<void> {
     const buffered = [...this.state.pendingMessages];
@@ -217,6 +285,88 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     const combined = buffered.map((m) => m.text).join("\n").trim();
     if (!combined) return;
 
+    // agents@0.1.x runs scheduled callbacks from constructor `alarm()` inside
+    // `ctx.blockConcurrencyWhile`. Cloudflare cancels that after ~30s and
+    // resets the DO — a tool-heavy LLM turn dies with no reply and no DB row.
+    // https://github.com/cloudflare/agents/issues/600
+    // Drain first (above) so a second fire sees an empty buffer; run the turn
+    // via waitUntil so the lock is released immediately.
+    //
+    // Fuera del candado ya nada serializa los turnos: si el cliente escribe
+    // mientras se genera la respuesta anterior, el segundo turno espera su
+    // vez. Sin la cadena, los dos corren a la vez y las respuestas se cruzan.
+    const work = this.turnChain.then(() => this.runBufferedTurn(combined));
+    this.turnChain = work;
+    if (typeof this.ctx.waitUntil === "function") {
+      this.ctx.waitUntil(work);
+      return;
+    }
+    await work;
+  }
+
+  /**
+   * LLM turn for already-drained buffer text. Public so tests can await it
+   * when they want the result instead of flushing `waitUntil`.
+   */
+  async runBufferedTurn(combined: string): Promise<void> {
+    try {
+      await this.runBufferedTurnInner(combined);
+    } catch (e: unknown) {
+      console.error("[SupportAgent.runBufferedTurn] unhandled:", formatLlmError(e));
+    }
+  }
+
+  /**
+   * Aviso INMEDIATO al dueño: un cliente real se quedó sin respuesta. El
+   * watchdog solo alerta con 3+ fallos en 30 min; con 1 o 2 nadie se enteraba.
+   */
+  private async notifyUnanswered(convId: string, lastUserText: string): Promise<void> {
+    try {
+      const { notifyOwner } = await import("./tools/handoffHuman");
+      const lastUser = lastUserText
+        .replace(/\[IMAGE_URL: [^\]]+\]/g, "[foto]")
+        .replace(/\s+/g, " ")
+        .trim();
+      await notifyOwner(this.env, {
+        reason: "el bot no pudo responder",
+        summary:
+          `Cliente ${this.state.channelUserId} (${this.state.channel}) se quedó esperando. ` +
+          `Escribió: "${lastUser.slice(0, 200)}". Contéstale tú desde el panel.`,
+        ticketId: `fallo-${convId}`,
+      });
+    } catch (e) {
+      console.error("[SupportAgent] aviso de fallo al dueño falló:", e);
+    }
+  }
+
+  /**
+   * Programa el procesamiento del buffer y retira los que ya estaban pendientes,
+   * para que varios mensajes seguidos se contesten juntos. Se listan ANTES de
+   * crear el nuevo: si dos mensajes entran a la vez, ninguno borra el del otro.
+   * Siempre por la API pública del SDK: sus tablas internas cambian entre versiones.
+   */
+  private async programarBuffer(alarmAt: number): Promise<void> {
+    const previos = await this.listSchedules();
+    await this.schedule(new Date(alarmAt), "processBuffer");
+    for (const p of previos) {
+      if (p.callback === "processBuffer") await this.cancelSchedule(p.id);
+    }
+  }
+
+  /** Guarda el mensaje del cliente; si D1 tropieza, un segundo intento. */
+  private async guardarDelCliente(msgs: MessagesRepo, convId: string, text: string): Promise<string | null> {
+    for (let intento = 1; ; intento++) {
+      try {
+        return await msgs.append(convId, "user", text);
+      } catch (e) {
+        console.error(`[SupportAgent] no se guardó el mensaje del cliente (intento ${intento}):`, e);
+        if (intento === 2) return null;
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    }
+  }
+
+  private async runBufferedTurnInner(combined: string): Promise<void> {
     const db = new Db(this.env.DB);
     const msgs = new MessagesRepo(db);
     const convs = new ConversationsRepo(db);
@@ -227,19 +377,25 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     }
 
     // Persist user message
-    await msgs.append(convId, "user", combined);
-    await convs.touchLastMessage(convId);
+    const guardado = (await this.guardarDelCliente(msgs, convId, combined)) !== null;
+    await convs.touchLastMessage(convId).catch((e) => console.warn("[SupportAgent] touchLastMessage:", e));
 
-    // Load history (last 20)
-    const history = await msgs.lastN(convId, 20);
-    const aiMessages: any[] = history.slice(0, -1).map((m) => ({
-      role: (m.role === "tool"
-        ? "user"
-        : m.role === "owner"
-          ? "assistant"
-          : m.role) as "user" | "assistant",
-      content: m.content,
-    }));
+    // Alguien tomó el control mientras el mensaje esperaba en el buffer: queda
+    // registrado para el humano y el bot no se mete.
+    if (await convs.isPaused(convId).catch(() => false)) return;
+
+    // Load history (last 20). Skip blank rows: a prior tool-only turn may have
+    // persisted role=assistant content="" and Anthropic rejects empty blocks.
+    // Si D1 falla aquí, se contesta sin memoria: es mejor que dejarlo en visto.
+    const leido = await msgs.lastN(convId, 20).catch((e) => {
+      console.error("[SupportAgent] no se pudo leer el historial:", e);
+      return null;
+    });
+    const history = usableHistory(leido ?? []);
+    if (!guardado || !leido) {
+      history.push({ role: "user", content: combined } as (typeof history)[number]);
+    }
+    const aiMessages: any[] = history.slice(0, -1).map(paraElModelo);
     // Build the LAST user message multimodal-aware: if it carries an
     // [IMAGE_URL: ...] marker AND we're on the Pro tier, attach the image.
     const lastUserMsg = history[history.length - 1];
@@ -255,7 +411,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         const cleanText = lastUserMsg.content
           .replace(/\n?\[IMAGE_URL: .+?\]/, "")
           .trim();
-        aiMessages.push(buildMultimodalUserMessage(cleanText, imageUrl));
+        aiMessages.push(await imageTurn(cleanText, imageUrl));
       } else {
         aiMessages.push({ role: "user", content: lastUserMsg.content });
       }
@@ -320,6 +476,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
           ? { providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } }
           : {}),
       },
+      { role: "system", content: temporalContext(this.env) },
     ];
 
     // Customer memory (flywheel): facts extracted by the insights analyzer are
@@ -347,7 +504,9 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     let cachedTokens = 0;
     let toolCallCount = 0;
     let toolCallsMade: { toolName: string; input: unknown }[] = [];
+    let toolResults: ClosingToolResult[] = [];
     let usedModelId = modelId;
+    let usedModel: any = model;
 
     // Corre el loop del LLM con un modelo dado; deja los resultados en las vars.
     const attempt = async (m: any) => {
@@ -359,7 +518,14 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         stopWhen: ({ steps }) => steps.length >= 6,
         ...(cfg.temperature !== undefined ? { temperature: cfg.temperature } : {}),
       });
+      // Un error del proveedor A MITAD del stream no llega como excepción: el
+      // stream solo termina, sin texto y sin tools. Tratarlo como fallo activa
+      // el failover de abajo; sin esto el cliente recibía un mensaje en blanco.
+      if (!turn.text.trim() && turn.toolCallCount === 0) {
+        throw new Error("el modelo terminó sin texto ni tools (posible error del proveedor)");
+      }
       assistantText = turn.text;
+      usedModel = m;
       inputTokens = turn.inputTokens;
       outputTokens = turn.outputTokens;
       cachedTokens = turn.cachedTokens;
@@ -367,6 +533,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       // Persist what the agent DID (not just what it said): tool name + input,
       // feeding the dashboard's thread chips, stats and the Mi Agente counters.
       toolCallsMade = turn.toolCallsMade;
+      toolResults = turn.toolResults;
     };
 
     try {
@@ -413,19 +580,74 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         }
       }
 
+      // Turno con FOTO: si ningún modelo pudo con el mensaje multimodal (la
+      // imagen no se pudo descargar, el modelo no tiene visión, el proveedor la
+      // rechazó), el turno sigue con PURO TEXTO. El cliente casi siempre
+      // escribió algo junto a la foto ("quiero info de esta propiedad"): con
+      // eso el bot puede conversar y preguntar qué muestra la foto, en vez de
+      // tumbar el turno completo por la imagen.
       if (!ok) {
-        assistantText = "Algo falló de mi lado, intenta de nuevo en un momento.";
+        const last: any = aiMessages[aiMessages.length - 1];
+        if (Array.isArray(last?.content)) {
+          const textPart = last.content.find((p: any) => p?.type === "text");
+          aiMessages[aiMessages.length - 1] = {
+            role: "user",
+            content:
+              `${textPart?.text ?? ""}\n${PHOTO_UNREADABLE_NOTE}`.trim(),
+          };
+          try {
+            await attempt(model);
+            ok = true;
+            console.warn("[SupportAgent] turno con foto rescatado en modo solo-texto");
+          } catch (eTxt: any) {
+            console.error("[SupportAgent] reintento solo-texto falló:", formatLlmError(eTxt));
+          }
+        }
+      }
+
+      if (!ok) {
+        assistantText = llmFailureReply(this.env.BOT_LANGUAGE);
+        await this.notifyUnanswered(convId, combined);
       }
     }
 
-    // Persist assistant message (with usage + model_used + tool calls)
-    await msgs.append(convId, "assistant", assistantText, {
+    // Usó tools pero no le escribió nada al cliente: se pide la frase de cierre.
+    // Si la tool era justo para callarse (pauseBot, snoozeUser), se respeta.
+    const toolNamesUsed = toolCallsMade.map((t) => t.toolName);
+    if (!assistantText.trim() && toolNamesUsed.length > 0 && !isSilentTurn(toolNamesUsed)) {
+      try {
+        const closing = await writeClosingText({
+          model: usedModel,
+          system,
+          messages: aiMessages,
+          toolNames: toolNamesUsed,
+          toolResults,
+        });
+        assistantText = closing.text;
+        inputTokens += closing.usage?.inputTokens ?? 0;
+        outputTokens += closing.usage?.outputTokens ?? 0;
+        cachedTokens += closing.usage?.cachedInputTokens ?? 0;
+      } catch (e) {
+        console.error("[SupportAgent] frase de cierre falló:", formatLlmError(e));
+      }
+      if (!assistantText.trim()) {
+        assistantText = llmFailureReply(this.env.BOT_LANGUAGE);
+        await this.notifyUnanswered(convId, combined);
+      }
+    }
+
+    // Un turno que solo usó una herramienta se guarda con texto vacío: conserva
+    // su costo y sus chips en el panel. lastN() lo salta, así que no vuelve al
+    // modelo como bloque vacío.
+    const replyText = stripMarkdown(assistantText).trim();
+    // Si no se puede guardar, la respuesta sale igual: ya está pagada y el cliente espera.
+    await msgs.append(convId, "assistant", replyText, {
       modelUsed: usedModelId,
       inputTokens,
       outputTokens,
       cachedInputTokens: cachedTokens,
       toolCalls: toolCallsMade.length > 0 ? toolCallsMade : undefined,
-    });
+    }).catch((e) => console.error("[SupportAgent] no se guardó la respuesta:", e));
 
     // Update state for next turn
     this.setState({
@@ -433,8 +655,19 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       toolCallsInLast2Turns: toolCallCount,
     });
 
+    // Nothing to say — don't send an empty chunk (Telegram 400s on it).
+    if (!replyText) {
+      console.log(
+        `[SupportAgent.processBuffer] tool-only turn, no reply sent, model=${usedModelId}, cost=$${costOfUsage(
+          usedModelId,
+          { input: inputTokens, cached: cachedTokens, output: outputTokens },
+        ).toFixed(5)}`,
+      );
+      return;
+    }
+
     // Chunk + send via the channel adapter
-    const chunks = chunkReply(assistantText, cfg.maxChunks);
+    const chunks = chunkReply(replyText, cfg.maxChunks);
     const channel = this.state.channel as ChannelId;
     const adapter = pickAdapter(channel);
     await adapter.sendReply(

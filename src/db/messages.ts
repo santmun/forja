@@ -28,6 +28,39 @@ export interface AppendOptions {
   createdAt?: number;
 }
 
+/** Anthropic rejects empty text blocks; whitespace-only is equally poison. */
+export function hasMessageText(content: string | null | undefined): boolean {
+  return Boolean(content?.trim());
+}
+
+/** Drop blank rows before sending history to an LLM. */
+export function usableHistory<T extends { content?: string | null }>(rows: T[]): T[] {
+  return rows.filter((m) => hasMessageText(m.content));
+}
+
+/**
+ * NOTAS INTERNAS — lo que el equipo le cuenta AL BOT y el cliente nunca ve. Se
+ * guardan como mensaje del dueño con esta marca, para no confundirlas con algo
+ * que sí se envió. Las notas viejas (sin marca) se siguen viendo como antes.
+ */
+export const MARCA_NOTA = "[[NOTA]]";
+
+export function esNotaInterna(contenido: string): boolean {
+  return contenido.startsWith(MARCA_NOTA);
+}
+
+export function sinMarcaNota(contenido: string): string {
+  return esNotaInterna(contenido) ? contenido.slice(MARCA_NOTA.length).trim() : contenido;
+}
+
+/** Un mensaje guardado, como lo lee el modelo. Una nota interna no es algo que el bot dijo. */
+export function paraElModelo(m: { role: string; content: string }): { role: "user" | "assistant"; content: string } {
+  if (m.role === "owner" && esNotaInterna(m.content)) {
+    return { role: "user", content: `(Nota interna del equipo. El cliente NO vio esto: ${sinMarcaNota(m.content)})` };
+  }
+  return { role: m.role === "owner" || m.role === "assistant" ? "assistant" : "user", content: m.content };
+}
+
 export class MessagesRepo {
   constructor(private readonly db: Db) {}
 
@@ -63,17 +96,21 @@ export class MessagesRepo {
     return id;
   }
 
+  /**
+   * Últimos N mensajes CON texto. Un turno que solo usó una herramienta
+   * (pauseBot…) queda con content "" — sirve para costos y estadísticas, pero
+   * los modelos rechazan bloques vacíos y no debe ocupar lugar en el historial.
+   */
   async lastN(conversationId: string, n: number): Promise<Message[]> {
+    // Dos mensajes pueden caer en el mismo milisegundo: rowid conserva el orden real.
     const rows = await this.db.all<Message>(
-      `SELECT * FROM (
-         SELECT * FROM messages
-         WHERE conversation_id = ?
-         ORDER BY created_at DESC
-         LIMIT ?
-       ) ORDER BY created_at ASC`,
+      `SELECT * FROM messages
+       WHERE conversation_id = ? AND TRIM(content) <> ''
+       ORDER BY created_at DESC, rowid DESC
+       LIMIT ?`,
       [conversationId, n],
     );
-    return rows;
+    return rows.reverse();
   }
 
   async purgeOlderThan(cutoffMs: number): Promise<number> {

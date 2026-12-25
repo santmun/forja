@@ -3,6 +3,7 @@
 // de conversión, heatmap de horas pico y los números que venden el bot
 // (horas ahorradas, costo por conversación / por lead).
 import type { Env } from "../../env";
+import { tzOffsetSeconds } from "../format";
 import { Db } from "../../db/client";
 import { InsightsRepo } from "../../db/insights";
 import { costOfUsage, type ModelId } from "../../pricing";
@@ -99,12 +100,13 @@ function funnel(stages: { label: string; value: number }[]): string {
 
 export async function renderStats(env: Env): Promise<string> {
   const db = new Db(env.DB);
+  const tz = tzOffsetSeconds(env);
   const thirtyDays = Date.now() - 30 * 86_400_000;
 
   const [byDay, convs30, leadStatuses, heatRows, tokenRows, assistantMsgs, channels, tools, insightStats] =
     await Promise.all([
       db.all<{ day: string; msgs: number }>(
-        `SELECT date(created_at / 1000, 'unixepoch') as day, COUNT(*) as msgs
+        `SELECT date(created_at / 1000 + ${tz}, 'unixepoch') as day, COUNT(*) as msgs
          FROM messages WHERE created_at > ? GROUP BY day ORDER BY day ASC`,
         [thirtyDays],
       ),
@@ -117,8 +119,8 @@ export async function renderStats(env: Env): Promise<string> {
         [thirtyDays],
       ),
       db.all<{ dow: number; hour: number; n: number }>(
-        `SELECT CAST(strftime('%w', created_at / 1000, 'unixepoch') AS INTEGER) as dow,
-                CAST(strftime('%H', created_at / 1000, 'unixepoch') AS INTEGER) as hour,
+        `SELECT CAST(strftime('%w', created_at / 1000 + ${tz}, 'unixepoch') AS INTEGER) as dow,
+                CAST(strftime('%H', created_at / 1000 + ${tz}, 'unixepoch') AS INTEGER) as hour,
                 COUNT(*) as n
          FROM messages WHERE role = 'user' AND created_at > ?
          GROUP BY dow, hour`,

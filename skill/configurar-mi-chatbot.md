@@ -155,7 +155,7 @@ pnpm db:apply:remote
 Antes de guardar la llave, pregúntale al miembro qué proveedor quiere usar. Preséntale los dos con sus pros y contras (precio vs potencia) y dile que **lo puede cambiar después** sin reinstalar:
 
 - **Anthropic (Claude)** — *recomendado por default.* La opción más potente y precisa para atención al cliente. Usa el modelo económico (Haiku) por defecto y sube a uno más potente (Sonnet) solo cuando la conversación lo amerita. Cuesta un poco más por mensaje, pero la calidad es la mejor. Llave en `https://console.anthropic.com/api-keys`.
-- **OpenAI (GPT)** — la alternativa *más económica*. Usa `gpt-4o-mini` por defecto (muy barato) y sube a `gpt-4o` cuando hace falta. Ideal si ya tiene saldo en OpenAI o quiere el costo más bajo; la calidad es muy buena, aunque en casos difíciles Claude suele responder mejor. Llave en `https://platform.openai.com/api-keys`.
+- **OpenAI (GPT)** — la alternativa *más económica*. Usa `gpt-6-luna` (muy barato) para todo. Ideal si ya tiene saldo en OpenAI o quiere el costo más bajo; la calidad es muy buena, aunque en casos difíciles Claude suele responder mejor. Llave en `https://platform.openai.com/api-keys`.
 
 Resumen para decirle:
 - **Quiero la mejor calidad / es lo recomendado → Anthropic.**
@@ -391,12 +391,18 @@ uno → se pone VERDE en `/admin/conexiones` → sigues. Todas las guías viven 
    ```bash
    wrangler secret put TELEGRAM_BOT_TOKEN
    ```
-7. **Registra el webhook** (esto es lo que hace que tu bot reciba los mensajes):
+7. **Crea el secreto del webhook** (obligatorio — sin él, cualquiera con la URL del
+   worker puede inyectarle mensajes al bot). Genera un valor aleatorio y guárdalo:
    ```bash
-   curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook?url=$WORKER_URL/webhooks/telegram"
+   SECRETO=$(openssl rand -hex 24) && echo "$SECRETO" | wrangler secret put TELEGRAM_WEBHOOK_SECRET
+   ```
+8. **Registra el webhook CON el secreto** (esto es lo que hace que tu bot reciba los mensajes):
+   ```bash
+   curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook?url=$WORKER_URL/webhooks/telegram&secret_token=$SECRETO"
    ```
    Verifica que la respuesta diga `"ok":true`. (Sustituye `$TELEGRAM_BOT_TOKEN` y `$WORKER_URL` por los valores reales.)
-8. ✅ Dile al miembro: "Recarga tu panel → **Conexiones**. Telegram debe estar en **verde**." Si no, revisa el troubleshooting antes de seguir.
+   Telegram repetirá ese secreto en cada webhook y el worker rechaza (403) lo que no lo traiga.
+9. ✅ Dile al miembro: "Recarga tu panel → **Conexiones**. Telegram debe estar en **verde**." Si no, revisa el troubleshooting antes de seguir.
 
 #### Sub-flujo ManyChat
 

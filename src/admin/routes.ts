@@ -32,6 +32,8 @@ import {
   renderSuggestionBox,
 } from "./views/conversations";
 import { pickAdapter } from "../replies/sender";
+import { windowFor } from "../segments";
+import { linkOutboundWamid } from "../db/deliveries";
 import { channelLabel } from "../channels/labels";
 import type { ChannelId } from "../channels/shared";
 import { renderInsights } from "./views/insights";
@@ -39,10 +41,11 @@ import { analyzeConversations } from "../insights/analyzer";
 import { renderAgentePage, renderAgenteCanvas, renderNodeModal, toggleTool, toastOob } from "./views/agente";
 import { renderKbList, renderKbEditor } from "./views/kb";
 import { KbDocsRepo, indexDoc, removeDocVectors, reindexAll, MAX_DOC_CHARS } from "../kb/docs";
+import { VectorizeDimensionError } from "../kb/reindex";
 import { renderMejoras } from "./views/mejoras";
 import { runFlywheel, getLessons, saveLessons } from "../flywheel/detect";
 import { applySuggestion, dismissSuggestion } from "../flywheel/apply";
-import { renderLeads, exportLeadsCsv } from "./views/leads";
+import { renderLeads, exportLeadsCsv, leadsExportFilename } from "./views/leads";
 import { renderTickets } from "./views/tickets";
 import { renderConfig } from "./views/config";
 import { renderConexiones } from "./views/conexiones";
@@ -52,7 +55,7 @@ import { Db } from "../db/client";
 import { LeadsRepo, type Lead } from "../db/leads";
 import { TicketsRepo } from "../db/tickets";
 import { ConversationsRepo } from "../db/conversations";
-import { MessagesRepo } from "../db/messages";
+import { MARCA_NOTA, MessagesRepo, paraElModelo, usableHistory } from "../db/messages";
 import { SettingsRepo, SETTING_KEYS, type SettingKey } from "../db/settings";
 import { CONTROLS, levelToValue } from "./control-levels";
 import { systemPromptFromEnv } from "../system-prompt";
@@ -162,8 +165,13 @@ adminApp.post("/kb/:id/delete", async (c) => {
 
 // Global reindex: repo fixtures + every dashboard doc.
 adminApp.post("/kb/reindex", async (c) => {
-  const r = await reindexAll(c.env);
-  return c.redirect(`/admin/kb?reindexed=${r.indexed}`);
+  try {
+    const r = await reindexAll(c.env);
+    return c.redirect(`/admin/kb?reindexed=${r.indexed}`);
+  } catch (e) {
+    if (e instanceof VectorizeDimensionError) return c.text(e.message, 400);
+    throw e;
+  }
 });
 
 // --- Handoff: plantilla HSM del aviso al dueño ---------------------------------
@@ -258,7 +266,7 @@ adminApp.get("/conversations/list-fragment", async (c) =>
 );
 
 adminApp.get("/conversations/thread/:id", async (c) =>
-  c.html(await renderThreadLive(c.env, c.req.param("id"))),
+  c.html(await renderThreadLive(c.env, c.req.param("id"), { oobComposer: true })),
 );
 
 // Old detail URLs (linked from Insights, notifications, etc.) → inbox selection.
@@ -440,7 +448,8 @@ adminApp.get("/config/llm-test", async (c) => {
     const r = await generateText({
       model,
       prompt: "Responde únicamente: ok",
-      maxOutputTokens: 8,
+      // Los modelos nuevos piensan antes de contestar y eso cuenta contra el tope.
+      maxOutputTokens: 512,
     });
     const okText = r.text.trim().slice(0, 20) || "ok";
     return c.redirect(
@@ -522,7 +531,7 @@ adminApp.get("/leads/export.csv", async (c) => {
   return new Response(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="leads-${Date.now()}.csv"`,
+      "Content-Disposition": `attachment; filename="${leadsExportFilename(c.env)}"`,
     },
   });
 });
@@ -552,6 +561,30 @@ adminApp.post("/tickets/:id/resolve", async (c) => {
   return c.redirect("/admin/tickets");
 });
 
+// Borrar un ticket para siempre. Distinto de resolver: resolver conserva el
+// registro con su historia, borrar lo saca. Es para tickets de prueba o
+// abiertos por error.
+adminApp.post("/tickets/:id/delete", async (c) => {
+  await new TicketsRepo(new Db(c.env.DB)).delete(c.req.param("id"));
+  return c.redirect("/admin/tickets");
+});
+
+// Borrar un lead para siempre. Distinto de marcarlo "perdido": ese estado
+// conserva el contacto y sirve para medir. Esto lo saca de la base — para leads
+// de prueba, duplicados, o cuando la persona pide que borren sus datos.
+adminApp.post("/leads/:id/delete", async (c) => {
+  await new LeadsRepo(new Db(c.env.DB)).delete(c.req.param("id"));
+  return c.redirect("/admin/leads");
+});
+
+// Borrar una conversación con todo lo suyo (mensajes, insights, hechos,
+// seguimientos y sus tickets). Los LEADS se conservan: son un activo del
+// negocio y no deben desaparecer sin avisar — solo se les corta el vínculo.
+adminApp.post("/conversations/:id/delete", async (c) => {
+  await new ConversationsRepo(new Db(c.env.DB)).delete(c.req.param("id"));
+  return c.redirect("/admin/conversations");
+});
+
 // --- Inbox actions (F1) -------------------------------------------------------
 
 /** Owner takes over for this long after replying/pausing from the dashboard. */
@@ -573,17 +606,34 @@ adminApp.post("/conversations/:id/reply", async (c) => {
   const conv = await convs.getById(id);
   if (!conv) return c.html(`<span class="text-red-600">✗ Conversación no encontrada.</span>`);
 
+  // WhatsApp Cloud rechaza el texto libre pasadas 24 h del último mensaje del
+  // cliente (131047). La misma ventana que windowFor. Sin esta revisión el
+  // panel guardaba el mensaje como enviado aunque Meta lo hubiera rechazado.
+  if (conv.channel === "whatsapp") {
+    const win = await windowFor(db, id);
+    if (!win.open) {
+      return c.html(
+        `<span class="text-red-600">✗ No se envió: la ventana de 24 h está cerrada. Este cliente no escribe hace más de 24 horas y WhatsApp no entrega el mensaje.</span>`,
+      );
+    }
+  }
+
+  let providerMessageId: string | undefined;
   try {
     const adapter = pickAdapter(conv.channel as ChannelId);
-    await adapter.sendReply(
+    const sent = await adapter.sendReply(
       {
         channel: conv.channel as ChannelId,
         channelUserId: conv.channel_user_id,
         chunks: [text],
         interChunkDelayMs: 0,
+        strict: true,
       },
       c.env,
     );
+    if (sent && typeof sent === "object" && sent.providerMessageId) {
+      providerMessageId = sent.providerMessageId;
+    }
   } catch (e) {
     // Nothing persisted on failure: the customer never got the message.
     const msg = e instanceof Error ? e.message : String(e);
@@ -591,7 +641,14 @@ adminApp.post("/conversations/:id/reply", async (c) => {
   }
 
   const msgs = new MessagesRepo(db);
-  await msgs.append(id, "owner", text);
+  const messageId = await msgs.append(id, "owner", text);
+  if (conv.channel === "whatsapp" && providerMessageId) {
+    try {
+      await linkOutboundWamid(db, { wamid: providerMessageId, messageId, conversationId: id });
+    } catch (err) {
+      console.error("link wamid:", err instanceof Error ? err.message : err);
+    }
+  }
   await convs.touchLastMessage(id);
   await convs.setPausedUntil(id, Date.now() + TAKEOVER_MS);
 
@@ -636,7 +693,7 @@ adminApp.post("/conversations/:id/resume", async (c) => {
   const summary = String(form?.get("summary") ?? "").trim();
   if (summary) {
     const msgs = new MessagesRepo(new Db(c.env.DB));
-    await msgs.append(id, "owner", summary);
+    await msgs.append(id, "owner", `${MARCA_NOTA} ${summary}`);
   }
   if (c.req.header("HX-Request") && !summary) return c.body(null, 204);
   return c.redirect(`/admin/conversations?c=${encodeURIComponent(id)}`);
@@ -661,14 +718,9 @@ function escapeHtml(s: string): string {
 // is no per-route auth check here (no magic-link `requireAuth`).
 adminApp.post("/conversations/:id/suggest", async (c) => {
   const msgs = new MessagesRepo(new Db(c.env.DB));
-  const history = await msgs.lastN(c.req.param("id"), 20);
+  const history = usableHistory(await msgs.lastN(c.req.param("id"), 20));
   const { model } = createModel(c.env, "fast", await loadLlmOverrides(c.env));
-  const aiMessages = history.map((m) => ({
-    role: (m.role === "tool" ? "user" : m.role === "owner" ? "assistant" : m.role) as
-      | "user"
-      | "assistant",
-    content: m.content,
-  }));
+  const aiMessages = history.map(paraElModelo);
   aiMessages.push({
     role: "user",
     content:

@@ -149,3 +149,10 @@ describe("manychatAdapter.sendReply", () => {
     expect(body.data.content.type).toBe("whatsapp");
   });
 });
+
+it("acepta los flujos armados con la guía anterior, que mandaba `text`", async () => {
+  const req = new Request("https://x", { method: "POST", body: JSON.stringify({ subscriber_id: 9, text: "hola\n¿abren hoy?" }) });
+  const msg = await manychatAdapter.parseIncoming(req, {} as any);
+  expect(msg.channelUserId).toBe("9");
+  expect(msg.text).toBe("hola\n¿abren hoy?");
+});
