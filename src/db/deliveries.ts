@@ -173,3 +173,10 @@ export function deliveryCaption(row: {
   if (row.status === "delivered") return { text: "✓✓ Entregado", color: "var(--ok)" };
   return { text: "✓ Enviado", color: "var(--dim)" };
 }
+
+/** Mismo plazo que los mensajes (90 días): sin esto los recibos crecen sin fin. */
+export async function purgeDeliveries(db: Db): Promise<void> {
+  await db
+    .run("DELETE FROM message_deliveries WHERE updated_at < ?", [Date.now() - 90 * 86_400_000])
+    .catch(() => {});
+}

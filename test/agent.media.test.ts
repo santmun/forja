@@ -225,6 +225,10 @@ describe("SupportAgent.ingest — media (Task 6.3)", () => {
 });
 
 describe("SupportAgent.alarm — multimodal last message (Task 6.3)", () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(PNG, { headers: { "content-type": "image/png" } })));
+  });
   beforeEach(() => {
     vi.restoreAllMocks();
     stubSettings();
@@ -276,7 +280,7 @@ describe("SupportAgent.alarm — multimodal last message (Task 6.3)", () => {
     const last = messages[messages.length - 1];
     expect(Array.isArray(last.content)).toBe(true);
     expect(last.content).toEqual([
-      { type: "image", image: new URL("https://example.com/pic.png") },
+      { type: "image", image: PNG, mediaType: "image/png" },
       { type: "text", text: "describe esto" },
     ]);
   });

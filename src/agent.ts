@@ -7,7 +7,13 @@ import { MessagesRepo, usableHistory } from "./db/messages";
 import { isPro } from "./config";
 import { resolveAgentConfig } from "./settings-loader";
 import { buildTools } from "./tools";
-import { buildMultimodalUserMessage } from "./media/vision";
+import {
+  AUDIO_EMPTY,
+  AUDIO_NOT_UNDERSTOOD,
+  IMAGE_NO_CAPTION,
+  PHOTO_UNREADABLE_NOTE,
+  imageTurn,
+} from "./media/inbound";
 import { chunkReply } from "./replies/chunker";
 import { pickAdapter } from "./replies/sender";
 import { selectModel } from "./upgrade/modelSelector";
@@ -208,10 +214,10 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       try {
         const { transcribeAudio } = await import("./media/transcribe");
         const result = await transcribeAudio(payload.audioUrl, this.env);
-        processedText = result.text || "(audio sin transcripción)";
+        processedText = result.text || AUDIO_EMPTY;
       } catch (e) {
         console.error("[ingest] transcription failed:", e);
-        processedText = "(no pude entender el audio)";
+        processedText = AUDIO_NOT_UNDERSTOOD;
       }
     }
 
@@ -224,7 +230,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
           "\n(El cliente mandó una imagen, pero tu plan no soporta análisis de imágenes.)";
       } else {
         processedText =
-          (processedText || "(imagen sin caption)") +
+          (processedText || IMAGE_NO_CAPTION) +
           // MASKED: a Telegram file URL carries the bot token inside, and this
           // marker gets persisted in D1 (and shown in the dashboard, and
           // included in exports). See src/telegramFiles.ts.
@@ -366,7 +372,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         const cleanText = lastUserMsg.content
           .replace(/\n?\[IMAGE_URL: .+?\]/, "")
           .trim();
-        aiMessages.push(buildMultimodalUserMessage(cleanText, imageUrl));
+        aiMessages.push(await imageTurn(cleanText, imageUrl));
       } else {
         aiMessages.push({ role: "user", content: lastUserMsg.content });
       }
@@ -547,8 +553,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
           aiMessages[aiMessages.length - 1] = {
             role: "user",
             content:
-              `${textPart?.text ?? ""}\n[El cliente mandó una FOTO que no pudiste abrir. Sigue la conversación con naturalidad: ` +
-              `pídele que te cuente qué se ve en ella y ofrécele ayuda concreta. No menciones fallas técnicas.]`.trim(),
+              `${textPart?.text ?? ""}\n${PHOTO_UNREADABLE_NOTE}`.trim(),
           };
           try {
             await attempt(model);

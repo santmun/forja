@@ -7,7 +7,7 @@ import { manychatAdapter } from "./channels/manychat";
 import { twilioAdapter, twilioSignature } from "./channels/twilio";
 import { parseMetaEvents, verifyMetaSignature } from "./channels/meta";
 import { parseWhatsAppEvents, parseWhatsAppStatuses, serveWhatsAppMedia } from "./channels/whatsapp";
-import { applyWhatsAppStatuses } from "./db/deliveries";
+import { applyWhatsAppStatuses, purgeDeliveries } from "./db/deliveries";
 import { forgetSeen, purgeSeen, seenBefore } from "./db/dedup";
 import { adminApp } from "./admin/routes";
 import { purgeOldMessages } from "./crons/purgeOldMessages";
@@ -324,6 +324,7 @@ export default {
     // Daily cron (wrangler.toml: "0 3 * * *") — purge messages older than 90 days.
     await purgeOldMessages(env);
     await purgeSeen(new Db(env.DB));
+    await purgeDeliveries(new Db(env.DB));
     // Corrida nocturna del Analista de insights (F2). No debe tumbar la purga.
     await analyzeConversations(env, { limit: 50 }).catch((e) => console.error("insights:", e));
     // Flywheel (F5): detecta huecos de KB y lecciones de takeovers → propone
