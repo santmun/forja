@@ -482,7 +482,7 @@ function composerBody(win: ServiceWindow | null, convId: string, env: Env): stri
           style="display:flex;align-items:flex-end;gap:9px">
       <textarea name="text" id="reply-text" rows="2" required hx-preserve="true"
                 placeholder="Responde como humano — se envía por el canal del cliente y el bot se pausa…"
-                style="flex:1;background:var(--bg);border:1px solid var(--line);color:var(--cream);padding:10px 12px;font-size:12.5px;resize:none;outline:none"></textarea>
+                style="flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);color:var(--cream);padding:10px 12px;font-size:12.5px;resize:none;outline:none"></textarea>
       <button type="button" hx-post="/admin/conversations/${id}/suggest" hx-target="#suggestion-box" hx-swap="innerHTML"
               class="chip" style="background:var(--panel2);border:1px solid var(--linelit);color:var(--accent-2);padding:11px 13px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:6px" title="El co-pilot sugiere una respuesta">
         <i data-lucide="sparkles" width="13" height="13"></i> Sugerir
@@ -617,7 +617,7 @@ export async function renderInbox(env: Env, p: InboxParams): Promise<string> {
           ${list}
         </div>
       </div>
-      <div class="flex flex-col" style="min-height:0;background:var(--bg)">
+      <div class="flex flex-col" style="min-width:0;min-height:0;background:var(--bg)">
         ${rightPane}
       </div>
     </div>`;
