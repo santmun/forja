@@ -21,7 +21,7 @@ npx forjabot init
 
 Requisitos:
 
-- **Node 18+** (para `npx`).
+- **Node 22.19 o superior** (lo pide Wrangler, la herramienta de Cloudflare).
 - Una cuenta **gratis de Cloudflare** (ahí vive tu bot).
 - Un **agente de IA** — [Claude Code](https://claude.com/claude-code) o Codex — para ejecutar los pasos.
 - Una **llave de IA** (Anthropic, OpenAI o xAI). Se guarda como *secreto de Cloudflare*, nunca en el CLI.

@@ -31,3 +31,5 @@ export function vectorizeDimensionIssue(
   indexName?: string,
   lang?: string,
 ): { message: string; hint: string } | null;
+
+export function nodeViejo(version?: string): boolean;

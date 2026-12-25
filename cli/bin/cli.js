@@ -116,8 +116,9 @@ const DICT = {
     updReplaced: "Se actualizó: el motor del bot (todo lo demás).",
     updGolden: "Recuerda: los cambios de comportamiento van en /prompt o tu config, NO en el código — así sobreviven a todos los updates.",
     updTierUp: "⚡ Tu licencia es Forja+ — subí tu bot a PRO. Al desplegar, superpoderes prendidos.",
+    nodeOld: (v, min) => `Tienes Node ${v} y para desplegar hace falta ${min} o superior. Instala la versión LTS desde nodejs.org.`,
     updPublish: "Para publicar los cambios, pídele a tu agente:",
-    updPublishCmd: '"reinstala dependencias y despliega mi bot"',
+    updPublishCmd: '"reinstala dependencias, actualiza la base de datos y despliega mi bot"',
     noBotHere: "No encontré un bot instalado aquí. Corre `update` dentro de la carpeta del bot.",
     botGone: "Ese bot ya no está en el catálogo.",
     needKey: "Falta la licencia. Usa --key HZN-… o corre `init`.",
@@ -240,8 +241,9 @@ const DICT = {
     updReplaced: "Updated: the bot's engine (everything else).",
     updGolden: "Remember: behavior changes go in /prompt or your config, NOT in the code — that way they survive every update.",
     updTierUp: "⚡ Your license is Forja+ — bumped your bot to PRO. Deploy and the superpowers are on.",
+    nodeOld: (v, min) => `You have Node ${v}; deploying needs ${min} or newer. Install the LTS version from nodejs.org.`,
     updPublish: "To publish the changes, ask your agent:",
-    updPublishCmd: '"reinstall dependencies and deploy my bot"',
+    updPublishCmd: '"reinstall dependencies, update the database and deploy my bot"',
     noBotHere: "No installed bot found here. Run `update` inside the bot folder.",
     botGone: "That bot is no longer in the catalog.",
     needKey: "Missing license. Use --key HZN-… or run `init`.",
@@ -890,6 +892,13 @@ function bumpTierIfUpgraded(dir, plan) {
   return true;
 }
 
+// Wrangler (la herramienta de Cloudflare) no arranca con un Node más viejo.
+const NODE_MINIMO = "22.19.0";
+function nodeViejo(v = process.versions.node) { return verLt(v, NODE_MINIMO); }
+function avisaNode() {
+  if (nodeViejo()) console.log("  " + C.yellow("⚠ " + t().nodeOld(process.versions.node, NODE_MINIMO)) + "\n");
+}
+
 function nextSteps(slug, dir, secretName) {
   console.log(C.green(`\n  ✓ ${t().installedOk}`) + C.dim(`  →  ${dir}\n`));
   console.log("  " + t().nextTitle);
@@ -901,6 +910,7 @@ function nextSteps(slug, dir, secretName) {
   if (secretName) console.log(C.dim("    5.") + `  ${C.yellow(o().keyStep(secretName))}`);
   console.log("");
   console.log(C.dim("  " + t().updateHint + "\n"));
+  avisaNode();
 }
 
 function keyFrom(flags, cfg) { return (flags.key || process.env.HORIZONTES_KEY || cfg.key || "").trim().toUpperCase(); }
@@ -1430,7 +1440,7 @@ async function cmdUpdate(dirArg, flags) {
     if (bumpTierIfUpgraded(dir, v.plan)) {
       console.log("  " + C.yellow(t().updTierUp) + "\n");
       console.log("  " + t().updPublish);
-      console.log(C.dim("    ") + C.cyan(t().updPublishCmd) + C.dim("  (pnpm install && pnpm deploy)\n"));
+      console.log(C.dim("    ") + C.cyan(t().updPublishCmd) + C.dim("  (pnpm install && pnpm db:apply:remote && pnpm run deploy)\n"));
     }
     return;
   }
@@ -1499,7 +1509,8 @@ async function cmdUpdate(dirArg, flags) {
     console.log("  " + C.yellow(t().updTierUp) + "\n");
   }
   console.log("  " + t().updPublish);
-  console.log(C.dim("    ") + C.cyan(t().updPublishCmd) + C.dim("  (pnpm install && pnpm deploy)\n"));
+  console.log(C.dim("    ") + C.cyan(t().updPublishCmd) + C.dim("  (pnpm install && pnpm db:apply:remote && pnpm run deploy)\n"));
+  avisaNode();
 }
 
 // bge-m3 (@cf/baai/bge-m3) — la misma dimensión que exige /kb/reindex.
@@ -1635,6 +1646,7 @@ async function cmdDoctor(dirArg, flags) {
   // 2) archivos clave
   const has = (f) => existsSync(join(dir, f));
   if (has("wrangler.toml")) ok("wrangler.toml presente"); else { bad("Falta wrangler.toml", "Sin él no se puede desplegar el bot."); problems++; }
+  if (nodeViejo()) { bad(t().nodeOld(process.versions.node, NODE_MINIMO)); problems++; }
   if (has("package.json")) ok("package.json presente"); else { warn("Falta package.json"); problems++; }
   if (has("node_modules")) ok("Dependencias instaladas"); else warn("Dependencias sin instalar", "Corre: pnpm install");
   if (has(join("member", "config.local.ts"))) ok("Negocio configurado (member/config.local.ts)"); else warn("El negocio aún no está configurado", "Corre el onboarding: forjabot init");
@@ -1678,7 +1690,7 @@ async function cmdDoctor(dirArg, flags) {
       clearTimeout(to);
       if (r.status === 200 || r.status === 401) ok(`El bot responde en línea (${baseUrl})`);
       else warn(`El bot respondió con HTTP ${r.status}`, "Revisa el último deploy.");
-    } catch { warn("El bot no respondió", `¿Ya desplegaste? pnpm deploy · URL: ${baseUrl}`); }
+    } catch { warn("El bot no respondió", `¿Ya desplegaste? pnpm run deploy · URL: ${baseUrl}`); }
   } else warn("Sin DASHBOARD_BASE_URL", "No pude probar si el bot está en línea; se llena al desplegar.");
 
   // 7) pairing con el dashboard de forjabots.com (solo si `pair` ya corrió)
@@ -2530,4 +2542,4 @@ if (IS_MAIN) {
 }
 
 // Exports para pruebas (no afectan el uso como CLI).
-export { renderMemberConfig, stampBrandAndBrain, writeStarterConfig, select, forgeSplash, installAgentSkill, parseFlags, starterOnboarding, loadCreds, saveCreds, normalizeWorkerUrl, listenLoopback, stampBotConfig, applyBusinessFlags, writeManifest, detectLocalMods, preservedByUpdate, engineOverwriteRisk, riskyUpdateGate, gnuTarTreatsAsRemote, tarLocalPath, buildTarArchiveArgv, execTarArchive, backupIsUsable, backupBeforeUpdate, parseVectorizeDimensions, vectorizeDimensionIssue };
+export { nodeViejo, renderMemberConfig, stampBrandAndBrain, writeStarterConfig, select, forgeSplash, installAgentSkill, parseFlags, starterOnboarding, loadCreds, saveCreds, normalizeWorkerUrl, listenLoopback, stampBotConfig, applyBusinessFlags, writeManifest, detectLocalMods, preservedByUpdate, engineOverwriteRisk, riskyUpdateGate, gnuTarTreatsAsRemote, tarLocalPath, buildTarArchiveArgv, execTarArchive, backupIsUsable, backupBeforeUpdate, parseVectorizeDimensions, vectorizeDimensionIssue };
