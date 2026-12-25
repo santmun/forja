@@ -3,7 +3,8 @@ import { Db } from "../../db/client";
 import { LeadsRepo, leadMetadata, type Lead } from "../../db/leads";
 import { getNiche } from "../../niches";
 import { layout } from "./layout";
-import { fmtDate, fmtDateTime } from "../format";
+import { fmtDate, fmtDateTime, isoDateTime, panelTimeZone } from "../format";
+import { todayInTz } from "../../time/resolveDate";
 
 // Escapa texto del LLM/cliente antes de meterlo en HTML (el intent y las notas
 // pueden traer <, &, links pegados por el cliente, etc.).
@@ -27,7 +28,7 @@ export async function renderLeads(env: Env): Promise<string> {
   // Columnas: núcleo (fecha, nombre, contacto) + o bien las columnas del nicho
   // (leídas de metadata) o bien el "Resumen" genérico + estado (re-etiquetado).
   const cols: Col[] = [
-    { h: "Fecha", w: "94px", cell: (l) => `<span class="text-dim">${fmtDate(l.created_at)}</span>` },
+    { h: "Fecha", w: "94px", cell: (l) => `<span class="text-dim">${fmtDate(l.created_at, env)}</span>` },
     { h: "Nombre", w: "minmax(120px,1.1fr)", cell: (l) => `<span class="text-cream" style="display:flex;align-items:center;gap:7px"><i data-lucide="chevron-right" width="13" height="13" class="chev" style="flex:none;transition:transform .12s ease"></i>${esc(l.name) || "(sin nombre)"}</span>` },
     { h: "Contacto", w: "minmax(110px,1fr)", cell: (l) => `<span class="text-muted">${esc(l.contact) || "—"}</span>` },
   ];
@@ -57,7 +58,7 @@ export async function renderLeads(env: Env): Promise<string> {
   const rows = list
     .map((l) => {
       const meta = leadMetadata(l);
-      const fullDate = fmtDateTime(l.created_at);
+      const fullDate = fmtDateTime(l.created_at, {}, env);
       const convLink = l.conversation_id
         ? `<a href="/admin/conversations?c=${encodeURIComponent(l.conversation_id)}" class="text-accent" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;text-decoration:none">
              <i data-lucide="messages-square" width="13" height="13"></i> Ver conversación completa
@@ -116,14 +117,58 @@ export async function renderLeads(env: Env): Promise<string> {
   return layout({ title: niche.recordPlural, activeTab: "leads", body, env });
 }
 
+/** "extra_nota" → "Extra Nota", para datos que el giro no declaró como columna. */
+function humanizeKey(key: string): string {
+  const words = key.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").split(/[_\-\s]+/).filter(Boolean);
+  return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ") || key;
+}
+
+/**
+ * Celda para Excel: entre comillas, en una sola línea y con apóstrofo delante si
+ * el valor se ejecutaría como fórmula (lo escribe el cliente, no el dueño).
+ */
+function csvCell(value: string | null | undefined): string {
+  const flat = (value ?? "").replace(/[\r\n\u2028\u2029]+/g, " ");
+  const safe = /^\s*[=+\-@\t]/.test(flat) ? `'${flat}` : flat;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+export function leadsExportFilename(env: Env, now = new Date()): string {
+  return `prospectos-${todayInTz(panelTimeZone(env), now)}.csv`;
+}
+
+/** CSV que Excel abre bien: BOM para los acentos, CRLF y una columna por dato. */
 export async function exportLeadsCsv(env: Env): Promise<string> {
-  const leads = new LeadsRepo(new Db(env.DB));
-  const list = await leads.list(10_000);
-  const header = "fecha,nombre,contacto,intent,status,notas,metadata\n";
-  const rows = list.map((l) => {
-    const date = new Date(l.created_at).toISOString();
-    const esc = (v: string | null) => `"${(v ?? "").replace(/"/g, '""')}"`;
-    return `${date},${esc(l.name)},${esc(l.contact)},${esc(l.intent)},${l.status},${esc(l.notes)},${esc(l.metadata)}`;
-  }).join("\n");
-  return header + rows;
+  const niche = getNiche(env);
+  const tz = panelTimeZone(env);
+  const list = await new LeadsRepo(new Db(env.DB)).list(10_000);
+  const rows = list.map((lead) => ({ lead, meta: new Map(Object.entries(leadMetadata(lead))) }));
+
+  const known = niche.columns.map((c) => c.key);
+  const extra = [...new Set(rows.flatMap((r) => [...r.meta.keys()]))].filter((k) => !known.includes(k));
+  const headers = [
+    "Fecha",
+    "Hora",
+    "Nombre",
+    "Contacto",
+    ...niche.columns.map((c) => c.label),
+    ...extra.map(humanizeKey),
+    "Resumen",
+    "Notas",
+    "Estado",
+  ];
+  const lines = rows.map(({ lead, meta }) => {
+    const when = isoDateTime(lead.created_at, tz);
+    return [
+      when.date,
+      when.time,
+      lead.name,
+      lead.contact,
+      ...[...known, ...extra].map((k) => meta.get(k)),
+      lead.intent,
+      lead.notes,
+      niche.statusLabels[lead.status],
+    ];
+  });
+  return `\uFEFF${[headers, ...lines].map((l) => l.map(csvCell).join(",")).join("\r\n")}\r\n`;
 }

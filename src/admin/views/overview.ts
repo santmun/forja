@@ -1,4 +1,7 @@
 import type { Env } from "../../env";
+import { visibleText } from "../../media/inbound";
+import { panelTimeZone, tzOffsetSeconds } from "../format";
+import { addDays, todayInTz } from "../../time/resolveDate";
 import { Db } from "../../db/client";
 import { layout } from "./layout";
 import { costOfUsage, type ModelId } from "../../pricing";
@@ -51,6 +54,7 @@ const DOW_LETTER = ["D", "L", "M", "M", "J", "V", "S"];
 export async function renderOverview(env: Env): Promise<string> {
   const db = new Db(env.DB);
   const niche = getNiche(env);
+  const tz = tzOffsetSeconds(env);
   const oneDay = Date.now() - 86_400_000;
   const sevenDays = Date.now() - 7 * 86_400_000;
   const thirtyDays = Date.now() - 30 * 86_400_000;
@@ -93,15 +97,15 @@ export async function renderOverview(env: Env): Promise<string> {
 
   // --- Actividad 7 días ---------------------------------------------------------
   const activityRows = await db.all<{ day: string; msgs: number }>(
-    `SELECT date(created_at / 1000, 'unixepoch') as day, COUNT(*) as msgs
+    `SELECT date(created_at / 1000 + ${tz}, 'unixepoch') as day, COUNT(*) as msgs
      FROM messages WHERE created_at > ? GROUP BY day ORDER BY day ASC`,
     [sevenDays],
   );
+  const today = todayInTz(panelTimeZone(env));
   const activityByDay = new Map(activityRows.map((r) => [r.day, r.msgs]));
   const activityDays = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(Date.now() - (6 - i) * 86_400_000);
-    const key = d.toISOString().slice(0, 10);
-    return { dow: d.getUTCDay(), msgs: activityByDay.get(key) ?? 0, isToday: i === 6 };
+    const key = addDays(today, i - 6);
+    return { dow: new Date(`${key}T00:00:00Z`).getUTCDay(), msgs: activityByDay.get(key) ?? 0, isToday: i === 6 };
   });
   const activityMax = Math.max(...activityDays.map((d) => d.msgs), 1);
 
@@ -198,7 +202,7 @@ export async function renderOverview(env: Env): Promise<string> {
         const label = c.display_name ?? c.channel_user_id ?? "—";
         const name = esc(label);
         const initials = initialsOf(label);
-        const preview = esc((c.last_msg ?? "").replace(/\s+/g, " ").slice(0, 60)) || "—";
+        const preview = esc(visibleText(c.last_msg ?? "").replace(/\s+/g, " ").slice(0, 60)) || "—";
         const chanColor = c.channel === "twilio" || c.channel === "whatsapp" ? "var(--info)" : "var(--accent-2)";
         return `
         <a href="/admin/conversations?c=${encodeURIComponent(c.id)}" class="convrow flex items-center gap-3" style="padding:12px 18px;border-top:1px solid var(--line);cursor:pointer">

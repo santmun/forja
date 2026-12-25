@@ -45,7 +45,7 @@ import { VectorizeDimensionError } from "../kb/reindex";
 import { renderMejoras } from "./views/mejoras";
 import { runFlywheel, getLessons, saveLessons } from "../flywheel/detect";
 import { applySuggestion, dismissSuggestion } from "../flywheel/apply";
-import { renderLeads, exportLeadsCsv } from "./views/leads";
+import { renderLeads, exportLeadsCsv, leadsExportFilename } from "./views/leads";
 import { renderTickets } from "./views/tickets";
 import { renderConfig } from "./views/config";
 import { renderConexiones } from "./views/conexiones";
@@ -530,7 +530,7 @@ adminApp.get("/leads/export.csv", async (c) => {
   return new Response(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="leads-${Date.now()}.csv"`,
+      "Content-Disposition": `attachment; filename="${leadsExportFilename(c.env)}"`,
     },
   });
 });

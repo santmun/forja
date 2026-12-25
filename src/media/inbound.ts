@@ -86,3 +86,12 @@ export async function imageTurn(text: string, imageUrl: string): Promise<ModelMe
     return { role: "user", content: `${text}\n${PHOTO_UNREADABLE_NOTE}`.trim() };
   }
 }
+
+/**
+ * El texto como lo debe ver una persona: el marcador de la foto es interno. No
+ * se pinta la imagen porque su enlace caduca y porque el texto lo escribe el
+ * cliente: el panel cargaría cualquier dirección que él pusiera.
+ */
+export function visibleText(content: string): string {
+  return content.replace(IMAGE_NO_CAPTION, "").replace(/\s*\[IMAGE_URL: ?[^\]]*\]/g, "\n📷 Foto").trim();
+}

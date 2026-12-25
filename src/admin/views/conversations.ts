@@ -19,6 +19,7 @@ import { costOfUsage, type ModelId } from "../../pricing";
 import { channelLabel } from "../../channels/labels";
 import { layout } from "./layout";
 import { fmtDateTime } from "../format";
+import { visibleText } from "../../media/inbound";
 import { WINDOW_MS, serviceWindowFrom, windowFor, windowHoursLabel, type ServiceWindow } from "../../segments";
 import { deliveriesForConversation, deliveryCaption } from "../../db/deliveries";
 
@@ -211,7 +212,7 @@ export async function renderInboxList(env: Env, p: InboxParams): Promise<string>
       }
       const selected = r.id === p.selectedId;
       const name = escapeHtml(r.display_name ?? r.channel_user_id ?? "—");
-      const preview = escapeHtml((r.last_msg ?? "").replace(/\s+/g, " ").slice(0, 60));
+      const preview = escapeHtml(visibleText(r.last_msg ?? "").replace(/\s+/g, " ").slice(0, 60));
       const initials = initialsOf(r.display_name ?? r.channel_user_id ?? "?");
       const chanColor = channelColor(r.channel);
 
@@ -352,7 +353,7 @@ export async function renderThreadLive(
     ${statusPill}
     ${sentBadge}
     ${openTicket > 0 ? `<span style="${statusBadge("var(--accent-2)")}">🔔 ticket abierto</span>` : ""}
-    ${waWindow ? windowPill(waWindow) : ""}
+    ${waWindow ? windowPill(waWindow, env) : ""}
     ${controls}
   </div>`;
 
@@ -361,7 +362,7 @@ export async function renderThreadLive(
     .map((m) => {
       const time = fmtDateTime(m.created_at, {
         day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit",
-      });
+      }, env);
 
       // Tool chips (what the bot DID this turn) render above the bubble; in a
       // reversed column that means AFTER it in the DOM.
@@ -381,7 +382,7 @@ export async function renderThreadLive(
       if (m.role === "user") {
         return `
         <div style="display:flex;flex-direction:column;align-items:flex-start;gap:4px;max-width:78%">
-          <div style="background:var(--panel2);border:1px solid var(--line);padding:9px 13px;font-size:12.5px;line-height:1.5;white-space:pre-wrap;color:var(--cream)">${escapeHtml(m.content)}</div>
+          <div style="background:var(--panel2);border:1px solid var(--line);padding:9px 13px;font-size:12.5px;line-height:1.5;white-space:pre-wrap;color:var(--cream)">${escapeHtml(visibleText(m.content))}</div>
           <span style="font-size:9.5px;color:var(--dim)">${time}</span>
         </div>`;
       }
@@ -402,7 +403,7 @@ export async function renderThreadLive(
       return `
       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-width:78%;margin-left:auto">
         ${chips}
-        <div style="${bubbleBg};padding:9px 13px;font-size:12.5px;line-height:1.5;white-space:pre-wrap;color:var(--cream)">${escapeHtml(m.content)}</div>
+        <div style="${bubbleBg};padding:9px 13px;font-size:12.5px;line-height:1.5;white-space:pre-wrap;color:var(--cream)">${escapeHtml(visibleText(m.content))}</div>
         <span style="font-size:9.5px;color:var(--dim)">${meta}${receiptHtml}</span>
       </div>`;
     })
@@ -411,7 +412,7 @@ export async function renderThreadLive(
   // El hilo se refresca cada 5 s. El cuadro de respuesta no: si lo reemplazamos
   // se borra lo que la persona está escribiendo. Solo empujamos el aviso de
   // ventana (y el candado que tapa el cuadro cuando ya cerró).
-  const oob = opts?.oobComposer && waWindow ? composerOob(waWindow, convId) : "";
+  const oob = opts?.oobComposer && waWindow ? composerOob(waWindow, convId, env) : "";
 
   return `
   ${header}
@@ -420,17 +421,17 @@ export async function renderThreadLive(
   </div>${oob}`;
 }
 
-function windowPill(win: ServiceWindow): string {
+function windowPill(win: ServiceWindow, env: Env): string {
   if (!win.open || win.closesAt == null) {
     return `<span style="${statusBadge("var(--bad)")}">🔒 Ventana cerrada</span>`;
   }
-  const until = fmtDateTime(win.closesAt, { hour: "2-digit", minute: "2-digit" });
+  const until = fmtDateTime(win.closesAt, { hour: "2-digit", minute: "2-digit" }, env);
   return `<span style="${statusBadge("var(--ok)")}">✍ hasta ${escapeHtml(until)}</span>`;
 }
 
-function windowNote(win: ServiceWindow): string {
+function windowNote(win: ServiceWindow, env: Env): string {
   if (!win.open || win.closesAt == null) return "";
-  const until = fmtDateTime(win.closesAt, { hour: "2-digit", minute: "2-digit" });
+  const until = fmtDateTime(win.closesAt, { hour: "2-digit", minute: "2-digit" }, env);
   return `<span style="color:var(--ok)">Puedes escribirle hasta ${escapeHtml(until)}</span>`;
 }
 
@@ -446,17 +447,17 @@ function windowLock(): string {
  * el textarea y el aviso de envío llevan hx-preserve. Si la ventana cerró, el
  * cuadro entero pasa a ser el candado.
  */
-function composerOob(win: ServiceWindow, convId: string): string {
-  return `<div id="composer-slot" hx-swap-oob="innerHTML">${composerBody(win, convId)}</div>`;
+function composerOob(win: ServiceWindow, convId: string, env: Env): string {
+  return `<div id="composer-slot" hx-swap-oob="innerHTML">${composerBody(win, convId, env)}</div>`;
 }
 
 // --- Composer (static per selection — NOT inside the polled fragment) ---------
 
-function composerBody(win: ServiceWindow | null, convId: string): string {
+function composerBody(win: ServiceWindow | null, convId: string, env: Env): string {
   if (win && !win.open) return windowLock();
   const id = encodeURIComponent(convId);
   const note = win
-    ? `<div id="wa-window-note" style="font-size:11px;min-height:1rem">${windowNote(win)}</div>`
+    ? `<div id="wa-window-note" style="font-size:11px;min-height:1rem">${windowNote(win, env)}</div>`
     : "";
   return `
     ${note}
@@ -487,7 +488,7 @@ async function renderComposer(env: Env, convId: string): Promise<string> {
   const waWindow = conv?.channel === "whatsapp" ? await windowFor(db, convId) : null;
   return `
   <div id="composer-slot" style="${COMPOSER_SLOT_STYLE}">
-    ${composerBody(waWindow, convId)}
+    ${composerBody(waWindow, convId, env)}
   </div>`;
 }
 
