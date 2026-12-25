@@ -544,9 +544,8 @@ describe("SupportAgent.ingest — bot_paused (settings)", () => {
       text: "hola, estoy pausado?",
     });
 
-    // Message is persisted in the buffer …
-    expect(agent.state.pendingMessages).toHaveLength(1);
-    expect(agent.state.pendingMessages[0].text).toBe("hola, estoy pausado?");
+    // Se registra en D1, no en el buffer: al reanudar se guardaría dos veces.
+    expect(agent.state.pendingMessages).toHaveLength(0);
     // … but the bot stays silent: no alarm scheduled.
     expect(storage.setAlarm).not.toHaveBeenCalled();
   });
