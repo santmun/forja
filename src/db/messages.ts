@@ -28,6 +28,16 @@ export interface AppendOptions {
   createdAt?: number;
 }
 
+/** Anthropic rejects empty text blocks; whitespace-only is equally poison. */
+export function hasMessageText(content: string | null | undefined): boolean {
+  return Boolean(content?.trim());
+}
+
+/** Drop blank rows before sending history to an LLM. */
+export function usableHistory<T extends { content?: string | null }>(rows: T[]): T[] {
+  return rows.filter((m) => hasMessageText(m.content));
+}
+
 export class MessagesRepo {
   constructor(private readonly db: Db) {}
 
@@ -63,11 +73,16 @@ export class MessagesRepo {
     return id;
   }
 
+  /**
+   * Últimos N mensajes CON texto. Un turno que solo usó una herramienta
+   * (pauseBot…) queda con content "" — sirve para costos y estadísticas, pero
+   * los modelos rechazan bloques vacíos y no debe ocupar lugar en el historial.
+   */
   async lastN(conversationId: string, n: number): Promise<Message[]> {
     const rows = await this.db.all<Message>(
       `SELECT * FROM (
          SELECT * FROM messages
-         WHERE conversation_id = ?
+         WHERE conversation_id = ? AND TRIM(content) <> ''
          ORDER BY created_at DESC
          LIMIT ?
        ) ORDER BY created_at ASC`,
