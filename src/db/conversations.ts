@@ -29,7 +29,14 @@ export class ConversationsRepo {
       "SELECT * FROM conversations WHERE id = ?",
       [id],
     );
-    if (existing) return existing;
+    if (existing) {
+      // El nombre puede llegar después (Instagram lo da cuando la persona acepta).
+      if (displayName && !existing.display_name) {
+        await this.db.run("UPDATE conversations SET display_name = ? WHERE id = ?", [displayName, id]);
+        existing.display_name = displayName;
+      }
+      return existing;
+    }
 
     const now = Date.now();
     await this.db.run(

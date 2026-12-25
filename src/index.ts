@@ -5,7 +5,7 @@ import { IgnoredUpdate } from "./channels/shared";
 import { telegramAdapter } from "./channels/telegram";
 import { manychatAdapter } from "./channels/manychat";
 import { twilioAdapter, twilioSignature } from "./channels/twilio";
-import { parseMetaEvents, verifyMetaSignature } from "./channels/meta";
+import { metaProfileName, parseMetaEvents, verifyMetaSignature } from "./channels/meta";
 import { parseWhatsAppEvents, parseWhatsAppStatuses, serveWhatsAppMedia } from "./channels/whatsapp";
 import { applyWhatsAppStatuses, purgeDeliveries } from "./db/deliveries";
 import { forgetSeen, purgeSeen, seenBefore } from "./db/dedup";
@@ -161,6 +161,10 @@ app.post("/webhooks/meta", async (c) => {
     // colisiones de rate limit en ráfagas de historias).
     (msg) => !(msg.channel === "instagram" && c.env.IG_DM_SOURCE === "manychat"),
   );
+  // El webhook de Instagram no trae el nombre: sin esto la bandeja muestra un id.
+  for (const msg of msgs) {
+    if (msg.channel === "instagram") msg.displayName ??= await metaProfileName(c.env, msg.channelUserId);
+  }
   if (!(await ingestAll(c.env, msgs))) return c.text("error", 500);
   return c.text("EVENT_RECEIVED", 200);
 });

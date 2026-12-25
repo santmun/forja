@@ -123,6 +123,7 @@ export async function metaProfileName(env: Env, id: string): Promise<string | un
     const r = await egressFetch(
       `https://graph.instagram.com/${GRAPH_VERSION}/${encodeURIComponent(id)}` +
         `?fields=name,username&access_token=${encodeURIComponent(token)}`,
+      { signal: AbortSignal.timeout(3000) }, // el nombre es un extra: nunca retrasa el mensaje
     );
     if (!r.ok) {
       // code 230 "User consent is required": IG no expone el nombre de quien no te
