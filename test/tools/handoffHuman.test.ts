@@ -47,4 +47,17 @@ describe("handoffHumanTool", () => {
     const convs = new ConversationsRepo(new Db(env.DB));
     expect((await convs.getById(convId))?.open_ticket_id).toBe(list[0].id);
   });
+
+  it("si el cliente insiste, suma al ticket abierto en vez de abrir otro", async () => {
+    const tool = handoffHumanTool({ ...env, RESEND_API_KEY: undefined }, () => convId);
+    const call = (summary: string) => tool.execute!({ reason: "humano", summary, category: "other" }, {} as any) as Promise<any>;
+    const a = await call("quiere hablar con alguien");
+    const b = await call("sigue esperando");
+    expect(b.ticketId).toBe(a.ticketId);
+    const [only, ...rest] = await tickets.listOpen();
+    expect(rest).toEqual([]);
+    expect(only.summary).toContain("sigue esperando");
+    await tickets.resolve(a.ticketId, "yo");
+    expect((await call("otra cosa")).ticketId).not.toBe(a.ticketId);
+  });
 });

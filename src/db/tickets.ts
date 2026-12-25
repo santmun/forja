@@ -44,6 +44,23 @@ export class TicketsRepo {
     return this.db.first<Ticket>("SELECT * FROM tickets WHERE id = ?", [id]);
   }
 
+  /** Ticket sin resolver más reciente de esta conversación. */
+  async findOpenByConversation(conversationId: string): Promise<Ticket | null> {
+    return this.db.first<Ticket>(
+      "SELECT * FROM tickets WHERE conversation_id = ? AND status != 'resolved' ORDER BY created_at DESC LIMIT 1",
+      [conversationId],
+    );
+  }
+
+  /** Suma contexto a un ticket abierto; conserva lo más reciente. */
+  async appendSummary(ticket: Ticket, extra: string): Promise<void> {
+    if (ticket.summary.includes(extra)) return;
+    await this.db.run("UPDATE tickets SET summary = ? WHERE id = ?", [
+      `${ticket.summary}\n${extra}`.slice(-4000),
+      ticket.id,
+    ]);
+  }
+
   async listOpen(): Promise<Ticket[]> {
     return this.db.all<Ticket>(
       "SELECT * FROM tickets WHERE status != 'resolved' ORDER BY created_at DESC",
