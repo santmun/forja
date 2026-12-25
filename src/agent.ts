@@ -14,7 +14,7 @@ import {
   PHOTO_UNREADABLE_NOTE,
   imageTurn,
 } from "./media/inbound";
-import { chunkReply } from "./replies/chunker";
+import { chunkReply, stripMarkdown } from "./replies/chunker";
 import { pickAdapter } from "./replies/sender";
 import { selectModel } from "./upgrade/modelSelector";
 import type { Tier } from "./upgrade/modelSelector";
@@ -601,8 +601,8 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     // Un turno que solo usó una herramienta se guarda con texto vacío: conserva
     // su costo y sus chips en el panel. lastN() lo salta, así que no vuelve al
     // modelo como bloque vacío.
-    const replyText = assistantText.trim();
-    await msgs.append(convId, "assistant", replyText ? assistantText : "", {
+    const replyText = stripMarkdown(assistantText).trim();
+    await msgs.append(convId, "assistant", replyText, {
       modelUsed: usedModelId,
       inputTokens,
       outputTokens,
@@ -628,7 +628,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     }
 
     // Chunk + send via the channel adapter
-    const chunks = chunkReply(assistantText, cfg.maxChunks);
+    const chunks = chunkReply(replyText, cfg.maxChunks);
     const channel = this.state.channel as ChannelId;
     const adapter = pickAdapter(channel);
     await adapter.sendReply(
