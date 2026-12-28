@@ -19,7 +19,7 @@ export const MAX_CHUNKS = 24;
  *  acotado para no disparar el costo de embeddings con un archivo patológico. */
 export const MAX_FILE_CHUNKS = 500;
 
-/** Parte el contenido en piezas de ~CHUNK_CHARS sobre fronteras de párrafo.
+/** Parte el contenido en piezas de ≤CHUNK_CHARS, priorizando fronteras de párrafo.
  *  `maxChunks` acota el total (24 para docs del panel; alto para archivos). */
 export function chunkContent(content: string, maxChunks: number = MAX_CHUNKS): string[] {
   const paras = content.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
@@ -39,5 +39,32 @@ export function chunkContent(content: string, maxChunks: number = MAX_CHUNKS): s
     current = current ? `${current}\n\n${p}` : p;
   }
   push();
+  // Dentro del presupuesto total, las fronteras de párrafo no deben provocar
+  // truncado: compacta solo cuando el particionado natural supera el tope.
+  // Reserva capacidad para el texto restante antes de elegir otra frontera.
+  const cap = Math.floor(maxChunks);
+  const text = paras.join("\n\n");
+  if (chunks.length > cap && text.length <= cap * CHUNK_CHARS) {
+    const packed: string[] = [];
+    let remaining = text;
+    while (remaining.length > CHUNK_CHARS) {
+      const minCut = Math.max(
+        1,
+        remaining.length - (cap - packed.length - 1) * CHUNK_CHARS,
+        Math.ceil(CHUNK_CHARS / 2),
+      );
+      const paragraph = remaining.lastIndexOf("\n\n", CHUNK_CHARS - 2);
+      const word = remaining.lastIndexOf(" ", CHUNK_CHARS - 1);
+      const cut = paragraph >= 0 && paragraph + 2 >= minCut
+        ? paragraph + 2
+        : word >= 0 && word + 1 >= minCut
+          ? word + 1
+          : CHUNK_CHARS;
+      packed.push(remaining.slice(0, cut));
+      remaining = remaining.slice(cut);
+    }
+    if (remaining) packed.push(remaining);
+    return packed;
+  }
   return chunks.slice(0, maxChunks);
 }

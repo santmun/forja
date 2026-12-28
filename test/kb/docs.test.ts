@@ -91,6 +91,18 @@ describe("KbDocsRepo + vector lifecycle", () => {
     expect(vectors[0].metadata.content).toContain("Corte $150");
   });
 
+  it("indexes the tail of a valid fragmented dashboard document", async () => {
+    const content = Array.from({ length: 30 }, (_, i) =>
+      `FAQ${String(i + 1).padStart(2, "0")}: ${"x".repeat(690)}!`,
+    ).join("\n\n");
+    await repo.upsert({ id: "long", title: "FAQ", content });
+    const doc = (await repo.getById("long"))!;
+    const r = await indexDoc(env, doc);
+    const vectors = kbUpsert.mock.calls.flatMap(([batch]) => batch as any[]);
+    expect(r.indexed).toBeLessThanOrEqual(MAX_CHUNKS);
+    expect(vectors.map((v) => v.metadata.content).join("")).toBe(content);
+  });
+
   it("removeDocVectors deletes the doc's id range", async () => {
     await removeDocVectors(env, "gone");
     expect(kbDelete).toHaveBeenCalledWith(
