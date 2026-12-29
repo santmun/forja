@@ -41,6 +41,45 @@ describe("chunkContent (F1: chunker compartido member/kb/ + panel)", () => {
     expect(chunks.join("")).toBe(content);
   });
 
+  it("no parte pares sustitutos al compactar un documento válido", () => {
+    const plain = Array(30).fill("x".repeat(698)).join("\n\n");
+    const content = plain.slice(0, 11_699) + "😀" + plain.slice(11_701);
+    const chunks = chunkContent(content);
+    expect(chunks.length).toBeLessThanOrEqual(MAX_CHUNKS);
+    expect(chunks.every((c) => c.length <= CHUNK_CHARS)).toBe(true);
+    expect(chunks.every((c) => !/[\uD800-\uDFFF]/u.test(c))).toBe(true);
+    expect(chunks.join("")).toBe(content);
+  });
+
+  it("recompacta sin fronteras preferidas si el presupuesto es ajustado", () => {
+    const plain = [900, 900, 900, 893].map((n) => "x".repeat(n)).join("\n\n");
+    const withSpace = plain.slice(0, 1198) + " " + plain.slice(1199);
+    const content = withSpace.slice(0, 2398) + "😀" + withSpace.slice(2400);
+    const chunks = chunkContent(content, 3);
+    expect(chunks.length).toBeLessThanOrEqual(3);
+    expect(chunks.every((c) => c.length <= CHUNK_CHARS)).toBe(true);
+    expect(chunks.every((c) => !/[\uD800-\uDFFF]/u.test(c))).toBe(true);
+    expect(chunks.join("")).toBe(content);
+  });
+
+  it("mantiene el tope si un par sustituto impide usar toda la capacidad", () => {
+    const plain = [798, 798, 800].map((n) => "x".repeat(n)).join("\n\n");
+    const content = plain.slice(0, 1199) + "😀" + plain.slice(1201);
+    const chunks = chunkContent(content, 2);
+    expect(chunks).toHaveLength(2);
+    expect(chunks.every((c) => c.length <= CHUNK_CHARS)).toBe(true);
+    expect(chunks.every((c) => !/[\uD800-\uDFFF]/u.test(c))).toBe(true);
+    expect(chunks.join("")).toBe(content.slice(0, -1));
+  });
+
+  it("no parte pares sustitutos en un párrafo largo", () => {
+    const content = "x".repeat(CHUNK_CHARS - 1) + "😀" + "y".repeat(10);
+    const chunks = chunkContent(content);
+    expect(chunks.every((c) => c.length <= CHUNK_CHARS)).toBe(true);
+    expect(chunks.every((c) => !/[\uD800-\uDFFF]/u.test(c))).toBe(true);
+    expect(chunks.join("")).toBe(content);
+  });
+
   it("agrupa por fronteras de párrafo sin perder contenido", () => {
     const joined = chunkContent("Uno.\n\nDos.\n\nTres.").join(" ");
     expect(joined).toContain("Uno.");

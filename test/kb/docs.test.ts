@@ -103,6 +103,23 @@ describe("KbDocsRepo + vector lifecycle", () => {
     expect(vectors.map((v) => v.metadata.content).join("")).toBe(content);
   });
 
+  it("indexes complete Unicode characters in each chunk of a fragmented document", async () => {
+    const plain = Array(30).fill("x".repeat(698)).join("\n\n");
+    const content = plain.slice(0, 11_699) + "😀" + plain.slice(11_701);
+    await repo.upsert({ id: "unicode", title: "FAQ", content });
+    const doc = (await repo.getById("unicode"))!;
+    const result = await indexDoc(env, doc);
+    const vectors = kbUpsert.mock.calls.flatMap(([batch]) => batch as any[]);
+    const chunks = vectors.map((v) => v.metadata.content as string);
+    expect(result.indexed).toBeLessThanOrEqual(MAX_CHUNKS);
+    expect(chunks.every((c) => !/[\uD800-\uDFFF]/u.test(c))).toBe(true);
+    expect(chunks.join("")).toBe(content);
+    const embedded = vi.mocked(env.AI.run).mock.calls.flatMap(([, input]) =>
+      (input as { text: string[] }).text,
+    );
+    expect(embedded).toEqual(chunks);
+  });
+
   it("removeDocVectors deletes the doc's id range", async () => {
     await removeDocVectors(env, "gone");
     expect(kbDelete).toHaveBeenCalledWith(

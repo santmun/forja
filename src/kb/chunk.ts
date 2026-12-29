@@ -19,6 +19,25 @@ export const MAX_CHUNKS = 24;
  *  acotado para no disparar el costo de embeddings con un archivo patológico. */
 export const MAX_FILE_CHUNKS = 500;
 
+/** Retrocede una unidad UTF-16 si el corte separa un par sustituto. */
+function safeCut(text: string, cut: number): number {
+  const before = text.charCodeAt(cut - 1);
+  const after = text.charCodeAt(cut);
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
+    ? cut - 1
+    : cut;
+}
+
+function hardSplit(text: string, cap = Infinity): string[] {
+  const chunks: string[] = [];
+  for (let i = 0; i < text.length && chunks.length < cap;) {
+    const end = safeCut(text, Math.min(i + CHUNK_CHARS, text.length));
+    chunks.push(text.slice(i, end));
+    i = end;
+  }
+  return chunks;
+}
+
 /** Parte el contenido en piezas de ≤CHUNK_CHARS, priorizando fronteras de párrafo.
  *  `maxChunks` acota el total (24 para docs del panel; alto para archivos). */
 export function chunkContent(content: string, maxChunks: number = MAX_CHUNKS): string[] {
@@ -32,7 +51,7 @@ export function chunkContent(content: string, maxChunks: number = MAX_CHUNKS): s
   for (const p of paras) {
     if (p.length > CHUNK_CHARS) {
       push();
-      for (let i = 0; i < p.length; i += CHUNK_CHARS) chunks.push(p.slice(i, i + CHUNK_CHARS));
+      for (const chunk of hardSplit(p)) chunks.push(chunk);
       continue;
     }
     if (current.length + p.length + 2 > CHUNK_CHARS) push();
@@ -59,7 +78,12 @@ export function chunkContent(content: string, maxChunks: number = MAX_CHUNKS): s
         ? paragraph + 2
         : word >= 0 && word + 1 >= minCut
           ? word + 1
-          : CHUNK_CHARS;
+          : safeCut(remaining, CHUNK_CHARS);
+      // Si el corte seguro no deja capacidad suficiente, vuelve a empaquetar
+      // desde el principio con cortes máximos seguros. Un par sustituto puede
+      // hacer imposible ocupar exactamente todo el presupuesto; en ese caso
+      // conserva el tope sin enviar caracteres incompletos al modelo.
+      if (cut < minCut) return hardSplit(text, cap);
       packed.push(remaining.slice(0, cut));
       remaining = remaining.slice(cut);
     }
