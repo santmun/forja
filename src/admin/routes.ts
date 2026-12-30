@@ -42,6 +42,7 @@ import { renderAgentePage, renderAgenteCanvas, renderNodeModal, toggleTool, toas
 import { renderKbList, renderKbEditor } from "./views/kb";
 import { KbDocsRepo, indexDoc, removeDocVectors, reindexAll, MAX_DOC_CHARS } from "../kb/docs";
 import { VectorizeDimensionError } from "../kb/reindex";
+import { ChunkCapacityError } from "../kb/chunk";
 import { renderMejoras } from "./views/mejoras";
 import { runFlywheel, getLessons, saveLessons } from "../flywheel/detect";
 import { applySuggestion, dismissSuggestion } from "../flywheel/apply";
@@ -169,7 +170,7 @@ adminApp.post("/kb/reindex", async (c) => {
     const r = await reindexAll(c.env);
     return c.redirect(`/admin/kb?reindexed=${r.indexed}`);
   } catch (e) {
-    if (e instanceof VectorizeDimensionError) return c.text(e.message, 400);
+    if (e instanceof VectorizeDimensionError || e instanceof ChunkCapacityError) return c.text(e.message, 400);
     throw e;
   }
 });

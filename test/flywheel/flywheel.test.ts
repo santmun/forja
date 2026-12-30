@@ -180,6 +180,22 @@ describe("apply / dismiss", () => {
     expect(await applySuggestion(env, id)).toBe(false);
   });
 
+  it("keeps a kb_entry pending when exact-budget Unicode cannot be packed", async () => {
+    const content = "x".repeat(1199) + "😀" + "x".repeat(27_599);
+    const id = (await suggestions.createIfNew({
+      kind: "kb_entry",
+      fingerprint: "q-capacity",
+      title: "Capacidad",
+      payload: { content },
+      evidence: "e",
+    }))!;
+    expect(await applySuggestion(env, id)).toBe(false);
+    expect(await new KbDocsRepo(db).list()).toHaveLength(0);
+    expect((env.KB as any).deleteByIds).not.toHaveBeenCalled();
+    expect((env.KB as any).upsert).not.toHaveBeenCalled();
+    expect((await suggestions.getById(id))?.status).toBe("proposed");
+  });
+
   it("applying a leccion adds it to learned_lessons (no duplicates)", async () => {
     const id = (await suggestions.createIfNew({
       kind: "leccion",

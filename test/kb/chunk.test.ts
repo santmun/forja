@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { chunkContent, CHUNK_CHARS, MAX_CHUNKS, MAX_DOC_CHARS } from "../../src/kb/chunk";
+import { chunkContent, CHUNK_CHARS, MAX_CHUNKS, MAX_DOC_CHARS, MAX_FILE_CHUNKS } from "../../src/kb/chunk";
 
 describe("chunkContent (F1: chunker compartido member/kb/ + panel)", () => {
   it("un texto corto queda como un solo chunk", () => {
@@ -62,14 +62,29 @@ describe("chunkContent (F1: chunker compartido member/kb/ + panel)", () => {
     expect(chunks.join("")).toBe(content);
   });
 
-  it("mantiene el tope si un par sustituto impide usar toda la capacidad", () => {
+  it("rechaza el documento si no puede ocupar toda la capacidad sin partir un par sustituto", () => {
     const plain = [798, 798, 800].map((n) => "x".repeat(n)).join("\n\n");
     const content = plain.slice(0, 1199) + "😀" + plain.slice(1201);
+    expect(content.length).toBe(2 * CHUNK_CHARS);
+    expect(() => chunkContent(content, 2)).toThrow(/surrogate pair/i);
+  });
+
+  it("rechaza también un archivo de tamaño exacto que no cabe en cortes seguros", () => {
+    const content = "x".repeat(CHUNK_CHARS - 1) + "😀" +
+      "x".repeat(MAX_FILE_CHUNKS * CHUNK_CHARS - CHUNK_CHARS - 1);
+    expect(content.length).toBe(MAX_FILE_CHUNKS * CHUNK_CHARS);
+    expect(() => chunkContent(content, MAX_FILE_CHUNKS)).toThrow(/surrogate pair/i);
+  });
+
+  it("conserva el truncado seguro si el contenido sí supera el presupuesto total", () => {
+    const content = "x".repeat(CHUNK_CHARS - 1) + "😀" +
+      "x".repeat(CHUNK_CHARS);
+    expect(content.length).toBeGreaterThan(2 * CHUNK_CHARS);
     const chunks = chunkContent(content, 2);
     expect(chunks).toHaveLength(2);
     expect(chunks.every((c) => c.length <= CHUNK_CHARS)).toBe(true);
     expect(chunks.every((c) => !/[\uD800-\uDFFF]/u.test(c))).toBe(true);
-    expect(chunks.join("")).toBe(content.slice(0, -1));
+    expect(chunks.join("")).toBe(content.slice(0, 2 * CHUNK_CHARS - 1));
   });
 
   it("no parte pares sustitutos en un párrafo largo", () => {

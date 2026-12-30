@@ -17,6 +17,7 @@ import {
   MAX_CHUNKS,
 } from "../../src/kb/docs";
 import type { Env } from "../../src/env";
+import { CHUNK_CHARS } from "../../src/kb/chunk";
 
 let env: Env;
 let repo: KbDocsRepo;
@@ -118,6 +119,18 @@ describe("KbDocsRepo + vector lifecycle", () => {
       (input as { text: string[] }).text,
     );
     expect(embedded).toEqual(chunks);
+  });
+
+  it("does not delete existing vectors if an abnormal stored doc cannot be packed safely", async () => {
+    const content = "x".repeat(CHUNK_CHARS - 1) + "😀" +
+      "x".repeat(MAX_CHUNKS * CHUNK_CHARS - CHUNK_CHARS - 1);
+    await repo.upsert({ id: "capacity", title: "FAQ", content });
+    const doc = (await repo.getById("capacity"))!;
+    await expect(indexDoc(env, doc)).rejects.toThrow(/Dashboard doc capacity:.*surrogate pair/i);
+    await expect(reindexAll(env)).rejects.toThrow(/Dashboard doc capacity:.*surrogate pair/i);
+    expect(kbDelete).not.toHaveBeenCalled();
+    expect(kbUpsert).not.toHaveBeenCalled();
+    expect(env.AI.run).not.toHaveBeenCalled();
   });
 
   it("removeDocVectors deletes the doc's id range", async () => {

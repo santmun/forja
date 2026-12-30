@@ -13,7 +13,7 @@
 import type { Env } from "../env";
 import { Db } from "../db/client";
 import { reindexKb, reindexFixtures, type KbChunk } from "./reindex";
-import { chunkContent, MAX_CHUNKS, MAX_DOC_CHARS } from "./chunk";
+import { chunkContent, MAX_CHUNKS, MAX_DOC_CHARS, ChunkCapacityError } from "./chunk";
 import kbFixtures from "../../scripts/kb-fixtures.json";
 
 export interface KbDoc {
@@ -59,18 +59,26 @@ function vectorIds(docId: string): string[] {
 
 /** Chunks for one dashboard doc, title-prefixed so matches carry context. */
 export function docChunks(doc: KbDoc): KbChunk[] {
-  return chunkContent(doc.content).map((content, i) => ({
-    id: `dash:${doc.id}#${i}`,
-    title: doc.title,
-    content,
-    source: "dashboard",
-  }));
+  try {
+    return chunkContent(doc.content).map((content, i) => ({
+      id: `dash:${doc.id}#${i}`,
+      title: doc.title,
+      content,
+      source: "dashboard",
+    }));
+  } catch (error) {
+    if (error instanceof ChunkCapacityError) {
+      throw new ChunkCapacityError(`Dashboard doc ${doc.id}: ${error.message}`, { cause: error });
+    }
+    throw error;
+  }
 }
 
 /** Re-embed one doc: blanket-delete its old vectors, then upsert fresh ones. */
 export async function indexDoc(env: Env, doc: KbDoc): Promise<{ indexed: number }> {
+  const chunks = docChunks(doc);
   await env.KB.deleteByIds(vectorIds(doc.id));
-  return reindexKb(env, docChunks(doc));
+  return reindexKb(env, chunks);
 }
 
 /** Remove a deleted doc's vectors from the index. */
@@ -86,7 +94,8 @@ export async function dashboardChunks(env: Env): Promise<KbChunk[]> {
 
 /** Global reindex: archivos de member/kb/ (con limpieza de los que ya no existen) + docs del panel. */
 export async function reindexAll(env: Env): Promise<{ indexed: number }> {
+  const chunks = await dashboardChunks(env);
   const fx = await reindexFixtures(env);
-  const dash = await reindexKb(env, await dashboardChunks(env));
+  const dash = await reindexKb(env, chunks);
   return { indexed: fx.indexed + dash.indexed };
 }

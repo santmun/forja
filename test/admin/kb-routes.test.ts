@@ -140,6 +140,23 @@ describe("KB tab", () => {
     expect(res.status).toBe(401);
   });
 
+  it("keeps an impossible-to-pack stored document editable and explains failed reindex", async () => {
+    const content = "x".repeat(1199) + "😀" + "x".repeat(27_599);
+    await repo.upsert({ id: "capacity", title: "Capacidad", content });
+
+    const list = await adminApp.request("/kb", { headers: AUTH }, env);
+    expect(list.status).toBe(200);
+    const html = await list.text();
+    expect(html).toContain("/admin/kb/capacity/edit");
+    expect(html).toContain("No se puede fragmentar sin perder contenido");
+
+    const reindex = await adminApp.request("/kb/reindex", { method: "POST", headers: AUTH }, env);
+    expect(reindex.status).toBe(400);
+    expect(await reindex.text()).toMatch(/Dashboard doc capacity:.*surrogate pair/i);
+    expect(kbDelete).not.toHaveBeenCalled();
+    expect(kbUpsert).not.toHaveBeenCalled();
+  });
+
   it("reindex tells you to recreate the index when the dimension does not match", async () => {
     await adminApp.request(
       "/kb/save",

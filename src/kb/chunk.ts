@@ -19,6 +19,14 @@ export const MAX_CHUNKS = 24;
  *  acotado para no disparar el costo de embeddings con un archivo patológico. */
 export const MAX_FILE_CHUNKS = 500;
 
+/** El texto cabe nominalmente, pero no en cortes UTF-16 válidos. */
+export class ChunkCapacityError extends RangeError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "ChunkCapacityError";
+  }
+}
+
 /** Retrocede una unidad UTF-16 si el corte separa un par sustituto. */
 function safeCut(text: string, cut: number): number {
   const before = text.charCodeAt(cut - 1);
@@ -39,7 +47,9 @@ function hardSplit(text: string, cap = Infinity): string[] {
 }
 
 /** Parte el contenido en piezas de ≤CHUNK_CHARS, priorizando fronteras de párrafo.
- *  `maxChunks` acota el total (24 para docs del panel; alto para archivos). */
+ *  `maxChunks` acota el total (24 para docs del panel; alto para archivos).
+ *  Si el texto cabe nominalmente pero no con cortes Unicode válidos, lanza
+ *  ChunkCapacityError; los textos que superan el presupuesto se truncan. */
 export function chunkContent(content: string, maxChunks: number = MAX_CHUNKS): string[] {
   const paras = content.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
   const chunks: string[] = [];
@@ -81,9 +91,17 @@ export function chunkContent(content: string, maxChunks: number = MAX_CHUNKS): s
           : safeCut(remaining, CHUNK_CHARS);
       // Si el corte seguro no deja capacidad suficiente, vuelve a empaquetar
       // desde el principio con cortes máximos seguros. Un par sustituto puede
-      // hacer imposible ocupar exactamente todo el presupuesto; en ese caso
-      // conserva el tope sin enviar caracteres incompletos al modelo.
-      if (cut < minCut) return hardSplit(text, cap);
+      // hacer imposible ocupar exactamente todo el presupuesto. No descartes
+      // contenido silenciosamente de un texto que cabe nominalmente.
+      if (cut < minCut) {
+        const hardPacked = hardSplit(text, cap);
+        if (hardPacked.reduce((size, chunk) => size + chunk.length, 0) !== text.length) {
+          throw new ChunkCapacityError(
+            `Cannot fit ${text.length} UTF-16 units into ${cap} chunks of ${CHUNK_CHARS} without splitting a surrogate pair. Split the source into smaller documents.`,
+          );
+        }
+        return hardPacked;
+      }
       packed.push(remaining.slice(0, cut));
       remaining = remaining.slice(cut);
     }

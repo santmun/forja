@@ -6,6 +6,7 @@
 import type { Env } from "../../env";
 import { Db } from "../../db/client";
 import { KbDocsRepo, FIXTURE_CHUNKS, MAX_DOC_CHARS, chunkContent, type KbDoc } from "../../kb/docs";
+import { ChunkCapacityError } from "../../kb/chunk";
 import { layout } from "./layout";
 
 function esc(s: string): string {
@@ -48,7 +49,14 @@ export async function renderKbList(
   const rows = docs.length
     ? docs
         .map((d) => {
-          const chunks = chunkContent(d.content).length;
+          let fragmentLabel: string;
+          try {
+            const chunks = chunkContent(d.content).length;
+            fragmentLabel = `${chunks} ${chunks === 1 ? "fragmento" : "fragmentos"}`;
+          } catch (error) {
+            if (!(error instanceof ChunkCapacityError)) throw error;
+            fragmentLabel = "No se puede fragmentar sin perder contenido";
+          }
           return `
       <div class="kbrow" style="display:flex;align-items:center;gap:12px;padding:13px 18px;border-top:1px solid var(--line);transition:background .12s ease">
         <div style="min-width:0;flex:1">
@@ -56,7 +64,7 @@ export async function renderKbList(
           <div class="text-dim text-[11.5px]" style="margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.content.replace(/\s+/g, " ").slice(0, 90))}</div>
         </div>
         <div class="text-dim text-[10.5px]" style="text-align:right;white-space:nowrap;flex:none">
-          <div>${d.content.length.toLocaleString("es-MX")} caracteres · ${chunks} ${chunks === 1 ? "fragmento" : "fragmentos"}</div>
+          <div>${d.content.length.toLocaleString("es-MX")} caracteres · ${fragmentLabel}</div>
           <div>${ago(d.updated_at)}</div>
         </div>
         <a href="/admin/kb/${encodeURIComponent(d.id)}/edit" class="kbedit" style="border:1px solid var(--line);color:var(--muted);padding:5px 12px;font-size:11px;white-space:nowrap;transition:all .12s ease;flex:none">Editar</a>
