@@ -9,10 +9,14 @@
 import type { Env } from "../env";
 import { Db } from "../db/client";
 import { SuggestionsRepo } from "../db/suggestions";
-import { KbDocsRepo, indexDoc } from "../kb/docs";
+import { KbDocsRepo, indexDoc, chunkContent } from "../kb/docs";
+import { ChunkCapacityError } from "../kb/chunk";
 import { getLessons, saveLessons, MAX_LESSONS } from "./detect";
 
-export async function applySuggestion(env: Env, id: string): Promise<boolean> {
+// A capacity failure is recoverable by the owner, not by retrying this draft.
+export type ApplySuggestionResult = boolean | "capacity";
+
+export async function applySuggestion(env: Env, id: string): Promise<ApplySuggestionResult> {
   const repo = new SuggestionsRepo(new Db(env.DB));
   const s = await repo.getById(id);
   if (!s || s.status !== "proposed") return false;
@@ -28,6 +32,14 @@ export async function applySuggestion(env: Env, id: string): Promise<boolean> {
     const title = String(payload.title ?? s.title).slice(0, 200);
     const content = String(payload.content ?? "").trim();
     if (!content) return false;
+    // An impossible-to-pack draft must remain pending, without a partial doc.
+    try {
+      chunkContent(content);
+    } catch (error) {
+      if (!(error instanceof ChunkCapacityError)) throw error;
+      console.warn(`[flywheel] KB suggestion ${id}: ${error.message}`);
+      return "capacity";
+    }
     const docs = new KbDocsRepo(new Db(env.DB));
     const docId = crypto.randomUUID();
     await docs.upsert({ id: docId, title, content });
@@ -86,8 +98,8 @@ export async function autoApplyPending(env: Env): Promise<{ applied: number; lef
         !payload.content.includes("[COMPLETA"));
     if (!safe) continue;
 
-    const ok = await applySuggestion(env, s.id);
-    if (ok) {
+    const result = await applySuggestion(env, s.id);
+    if (result === true) {
       applied++;
       await db.run(
         "UPDATE improvement_suggestions SET evidence = COALESCE(evidence, '') || ' · aplicada en automático (copiloto)' WHERE id = ?",

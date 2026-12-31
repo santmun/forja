@@ -10,6 +10,7 @@ import {
   type EvalScenario,
 } from "../../scripts/eval-scenarios";
 import { buildFixtures } from "../../scripts/generate-fixtures";
+import { CHUNK_CHARS, MAX_FILE_CHUNKS } from "../../src/kb/chunk";
 
 const LANGS = ["es", "en", "pt"] as const;
 const TIERS = ["free", "pro"] as const;
@@ -96,6 +97,15 @@ describe("generate-fixtures buildFixtures", () => {
     expect(hours?.content).toContain("Lun-Vie");
     const notes = out.find((c) => c.source === "notes.txt");
     expect(notes?.title).toBe("notes.txt");
+  });
+
+  it("reports the source of an exact-budget file that cannot be split safely", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kb-text-capacity-"));
+    mkdirSync(join(dir, "sub"));
+    const content = "x".repeat(CHUNK_CHARS - 1) + "😀" +
+      "x".repeat(MAX_FILE_CHUNKS * CHUNK_CHARS - CHUNK_CHARS - 1);
+    writeFileSync(join(dir, "sub", "long.txt"), content);
+    expect(() => buildFixtures(dir)).toThrow(/sub\/long\.txt.*surrogate pair/i);
   });
 
   it("expands a JSON array into one chunk per entry", () => {

@@ -109,6 +109,26 @@ describe("autoApplyPending (copiloto)", () => {
     expect(holey.evidence ?? "").not.toContain("automático");
   });
 
+  it("keeps an impossible-to-pack draft pending without counting or marking it applied", async () => {
+    const content = "x".repeat(1199) + "😀" + "x".repeat(27_599);
+    const id = (await suggestions.createIfNew({
+      kind: "kb_entry",
+      fingerprint: "auto-capacity",
+      title: "Capacidad",
+      payload: { content },
+      evidence: "e",
+    }))!;
+    expect(await autoApplyPending(env)).toEqual({ applied: 0, left: 1 });
+    const pending = await suggestions.getById(id);
+    expect(pending?.status).toBe("proposed");
+    expect(pending?.evidence).toBe("e");
+    expect(JSON.parse(pending!.payload).content).toBe(content);
+    expect(await new KbDocsRepo(db).list()).toHaveLength(0);
+    expect((env.KB as any).deleteByIds).not.toHaveBeenCalled();
+    expect((env.KB as any).upsert).not.toHaveBeenCalled();
+    expect((env.AI as any).run).not.toHaveBeenCalled();
+  });
+
   it("no hace nada cuando no hay pendientes", async () => {
     const r = await autoApplyPending(env);
     expect(r).toEqual({ applied: 0, left: 0 });

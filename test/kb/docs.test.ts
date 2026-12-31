@@ -17,6 +17,7 @@ import {
   MAX_CHUNKS,
 } from "../../src/kb/docs";
 import type { Env } from "../../src/env";
+import { CHUNK_CHARS } from "../../src/kb/chunk";
 
 let env: Env;
 let repo: KbDocsRepo;
@@ -89,6 +90,47 @@ describe("KbDocsRepo + vector lifecycle", () => {
     expect(vectors[0].id).toBe("dash:d2#0");
     expect(vectors[0].metadata.title).toBe("Precios");
     expect(vectors[0].metadata.content).toContain("Corte $150");
+  });
+
+  it("indexes the tail of a valid fragmented dashboard document", async () => {
+    const content = Array.from({ length: 30 }, (_, i) =>
+      `FAQ${String(i + 1).padStart(2, "0")}: ${"x".repeat(690)}!`,
+    ).join("\n\n");
+    await repo.upsert({ id: "long", title: "FAQ", content });
+    const doc = (await repo.getById("long"))!;
+    const r = await indexDoc(env, doc);
+    const vectors = kbUpsert.mock.calls.flatMap(([batch]) => batch as any[]);
+    expect(r.indexed).toBeLessThanOrEqual(MAX_CHUNKS);
+    expect(vectors.map((v) => v.metadata.content).join("")).toBe(content);
+  });
+
+  it("indexes complete Unicode characters in each chunk of a fragmented document", async () => {
+    const plain = Array(30).fill("x".repeat(698)).join("\n\n");
+    const content = plain.slice(0, 11_699) + "😀" + plain.slice(11_701);
+    await repo.upsert({ id: "unicode", title: "FAQ", content });
+    const doc = (await repo.getById("unicode"))!;
+    const result = await indexDoc(env, doc);
+    const vectors = kbUpsert.mock.calls.flatMap(([batch]) => batch as any[]);
+    const chunks = vectors.map((v) => v.metadata.content as string);
+    expect(result.indexed).toBeLessThanOrEqual(MAX_CHUNKS);
+    expect(chunks.every((c) => !/[\uD800-\uDFFF]/u.test(c))).toBe(true);
+    expect(chunks.join("")).toBe(content);
+    const embedded = vi.mocked(env.AI.run).mock.calls.flatMap(([, input]) =>
+      (input as { text: string[] }).text,
+    );
+    expect(embedded).toEqual(chunks);
+  });
+
+  it("does not delete existing vectors if an abnormal stored doc cannot be packed safely", async () => {
+    const content = "x".repeat(CHUNK_CHARS - 1) + "😀" +
+      "x".repeat(MAX_CHUNKS * CHUNK_CHARS - CHUNK_CHARS - 1);
+    await repo.upsert({ id: "capacity", title: "FAQ", content });
+    const doc = (await repo.getById("capacity"))!;
+    await expect(indexDoc(env, doc)).rejects.toThrow(/Dashboard doc capacity:.*surrogate pair/i);
+    await expect(reindexAll(env)).rejects.toThrow(/Dashboard doc capacity:.*surrogate pair/i);
+    expect(kbDelete).not.toHaveBeenCalled();
+    expect(kbUpsert).not.toHaveBeenCalled();
+    expect(env.AI.run).not.toHaveBeenCalled();
   });
 
   it("removeDocVectors deletes the doc's id range", async () => {

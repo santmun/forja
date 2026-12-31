@@ -24,7 +24,7 @@
 import { readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { resolve, dirname, relative, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chunkContent, MAX_FILE_CHUNKS } from "../src/kb/chunk";
+import { chunkContent, MAX_FILE_CHUNKS, ChunkCapacityError } from "../src/kb/chunk";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
@@ -118,7 +118,16 @@ function fixturesFromText(file: string, rel: string): KbFixture[] {
   if (!content) return [];
   const title = firstHeadingOrName(content, rel);
   const base = slug(rel);
-  const chunks = chunkContent(content, MAX_FILE_CHUNKS);
+  let chunks: string[];
+  try {
+    chunks = chunkContent(content, MAX_FILE_CHUNKS);
+  } catch (error) {
+    // buildFixtures must fail before main writes an incomplete manifest.
+    if (error instanceof ChunkCapacityError) {
+      throw new ChunkCapacityError(`${rel}: ${error.message}`, { cause: error });
+    }
+    throw error;
+  }
   // Un solo trozo conserva el id de siempre (slug); varios usan slug#i.
   if (chunks.length <= 1) return [{ id: base, source: rel, title, content: chunks[0] ?? content }];
   return chunks.map((chunk, i) => ({ id: `${base}#${i}`, source: rel, title, content: chunk }));

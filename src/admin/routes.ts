@@ -42,6 +42,7 @@ import { renderAgentePage, renderAgenteCanvas, renderNodeModal, toggleTool, toas
 import { renderKbList, renderKbEditor } from "./views/kb";
 import { KbDocsRepo, indexDoc, removeDocVectors, reindexAll, MAX_DOC_CHARS } from "../kb/docs";
 import { VectorizeDimensionError } from "../kb/reindex";
+import { ChunkCapacityError } from "../kb/chunk";
 import { renderMejoras } from "./views/mejoras";
 import { runFlywheel, getLessons, saveLessons } from "../flywheel/detect";
 import { applySuggestion, dismissSuggestion } from "../flywheel/apply";
@@ -169,7 +170,7 @@ adminApp.post("/kb/reindex", async (c) => {
     const r = await reindexAll(c.env);
     return c.redirect(`/admin/kb?reindexed=${r.indexed}`);
   } catch (e) {
-    if (e instanceof VectorizeDimensionError) return c.text(e.message, 400);
+    if (e instanceof VectorizeDimensionError || e instanceof ChunkCapacityError) return c.text(e.message, 400);
     throw e;
   }
 });
@@ -204,6 +205,7 @@ adminApp.get("/mejoras", async (c) =>
       found: c.req.query("found") ?? undefined,
       applied: c.req.query("applied") === "1",
       dismissed: c.req.query("dismissed") === "1",
+      capacityError: c.req.query("error") === "capacity",
     }),
   ),
 );
@@ -215,8 +217,9 @@ adminApp.post("/mejoras/run", async (c) => {
 });
 
 adminApp.post("/mejoras/:id/apply", async (c) => {
-  const ok = await applySuggestion(c.env, c.req.param("id"));
-  return c.redirect(ok ? "/admin/mejoras?applied=1" : "/admin/mejoras");
+  const result = await applySuggestion(c.env, c.req.param("id"));
+  if (result === "capacity") return c.redirect("/admin/mejoras?error=capacity");
+  return c.redirect(result ? "/admin/mejoras?applied=1" : "/admin/mejoras");
 });
 
 adminApp.post("/mejoras/:id/dismiss", async (c) => {
