@@ -189,7 +189,7 @@ describe("apply / dismiss", () => {
       payload: { content },
       evidence: "e",
     }))!;
-    expect(await applySuggestion(env, id)).toBe(false);
+    expect(await applySuggestion(env, id)).toBe("capacity");
     expect(await new KbDocsRepo(db).list()).toHaveLength(0);
     expect((env.KB as any).deleteByIds).not.toHaveBeenCalled();
     expect((env.KB as any).upsert).not.toHaveBeenCalled();
@@ -256,6 +256,49 @@ describe("Mejoras routes", () => {
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("/admin/mejoras?applied=1");
     expect(await getLessons(env)).toContain("Saluda por su nombre.");
+  });
+
+  it("explains capacity failure after manual apply without writing or losing the draft", async () => {
+    const content = "x".repeat(1199) + "😀" + "x".repeat(27_599);
+    const id = (await suggestions.createIfNew({
+      kind: "kb_entry",
+      fingerprint: "manual-capacity",
+      title: "Capacidad",
+      payload: { content },
+      evidence: "e",
+    }))!;
+    const res = await adminApp.request(
+      `/mejoras/${encodeURIComponent(id)}/apply`,
+      { method: "POST", headers: AUTH },
+      env,
+    );
+    expect(res.status).toBe(302);
+    const location = res.headers.get("location");
+    expect(location).toBe("/admin/mejoras?error=capacity");
+
+    const page = await adminApp.request(location!.replace("/admin", ""), { headers: AUTH }, env);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("Divide el contenido en documentos más pequeños");
+    expect(html).toContain(`/admin/mejoras/${encodeURIComponent(id)}/apply`);
+    expect(html).not.toContain("✓ Mejora aplicada");
+    expect(await new KbDocsRepo(db).list()).toHaveLength(0);
+    expect((env.KB as any).deleteByIds).not.toHaveBeenCalled();
+    expect((env.KB as any).upsert).not.toHaveBeenCalled();
+    expect((env.AI as any).run).not.toHaveBeenCalled();
+    const pending = await suggestions.getById(id);
+    expect(pending?.status).toBe("proposed");
+    expect(JSON.parse(pending!.payload).content).toBe(content);
+  });
+
+  it("keeps the ordinary no-op redirect when a suggestion is missing", async () => {
+    const res = await adminApp.request(
+      "/mejoras/missing/apply",
+      { method: "POST", headers: AUTH },
+      env,
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/admin/mejoras");
   });
 
   it("requires auth", async () => {

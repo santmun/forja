@@ -205,6 +205,7 @@ adminApp.get("/mejoras", async (c) =>
       found: c.req.query("found") ?? undefined,
       applied: c.req.query("applied") === "1",
       dismissed: c.req.query("dismissed") === "1",
+      capacityError: c.req.query("error") === "capacity",
     }),
   ),
 );
@@ -216,8 +217,9 @@ adminApp.post("/mejoras/run", async (c) => {
 });
 
 adminApp.post("/mejoras/:id/apply", async (c) => {
-  const ok = await applySuggestion(c.env, c.req.param("id"));
-  return c.redirect(ok ? "/admin/mejoras?applied=1" : "/admin/mejoras");
+  const result = await applySuggestion(c.env, c.req.param("id"));
+  if (result === "capacity") return c.redirect("/admin/mejoras?error=capacity");
+  return c.redirect(result ? "/admin/mejoras?applied=1" : "/admin/mejoras");
 });
 
 adminApp.post("/mejoras/:id/dismiss", async (c) => {
